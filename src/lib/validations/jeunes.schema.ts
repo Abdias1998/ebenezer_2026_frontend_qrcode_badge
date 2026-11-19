@@ -67,3 +67,10 @@ export const jeunesRegistrationSchema = z.object({
 });
 
 export type JeunesSchemaType = z.infer<typeof jeunesRegistrationSchema>;
+
+/** Même formulaire, sans t-shirt (ex. Worship & Praise). */
+export const jeunesNoTshirtSchema = jeunesRegistrationSchema.extend({
+  tshirtSize: z.enum(TSHIRT_SIZES).optional(),
+});
+
+export type JeunesFormValues = z.infer<typeof jeunesNoTshirtSchema>;

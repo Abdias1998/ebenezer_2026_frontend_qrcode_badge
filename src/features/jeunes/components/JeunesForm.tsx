@@ -23,13 +23,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { jeunesRegistrationSchema } from "@/lib/validations/jeunes.schema";
-import type { JeunesSchemaType } from "@/lib/validations/jeunes.schema";
+import {
+  jeunesRegistrationSchema,
+  jeunesNoTshirtSchema,
+} from "@/lib/validations/jeunes.schema";
+import type { JeunesFormValues as JeunesSchemaType } from "@/lib/validations/jeunes.schema";
 import {
   TSHIRT_SIZES,
   PICKUP_LOCATIONS,
   PAYMENT_NETWORKS,
-  JDJ_REGISTRATION_FEE,
+  JDJ_CONFIG,
+  type PaidEventConfig,
 } from "@/features/jeunes/constants";
 import { jeunesService } from "@/services/jeunes.service";
 import { feexpayService } from "@/services/feexpay.service";
@@ -38,11 +42,6 @@ import type { RegistrationResponse } from "@/types/registration.types";
 
 const POLL_INTERVAL_MS = 15_000;
 const PAYMENT_TIMEOUT_MS = 300_000;
-
-// Permet de finaliser l'inscription même si le payeur quitte la page avant la
-// confirmation du paiement : à son retour, le formulaire détecte la
-// référence en attente et reprend (polling) ou récupère son QR code.
-const PENDING_PAYMENT_KEY = "jdj.pendingPayment";
 
 const PAYMENT_REASON_LABELS: Record<string, string> = {
   LOW_BALANCE_OR_PAYEE_LIMIT_REACHED_OR_NOT_ALLOWED:
@@ -67,9 +66,17 @@ function paymentFailureMessage(reason?: string): string {
 interface Props {
   eventId: string;
   eventName?: string;
+  /** Événement payant à utiliser ; Jeûne des Jeunes par défaut. */
+  config?: PaidEventConfig;
 }
 
-export function JeunesForm({ eventId, eventName }: Props) {
+export function JeunesForm({ eventId, eventName, config = JDJ_CONFIG }: Props) {
+  const JDJ_REGISTRATION_FEE = config.fee;
+  const withTshirt = config.withTshirt;
+  // Permet de finaliser l'inscription même si le payeur quitte la page avant
+  // la confirmation du paiement : à son retour, le formulaire détecte la
+  // référence en attente et reprend (polling) ou récupère son QR code.
+  const PENDING_PAYMENT_KEY = config.pendingPaymentKey;
   const [step, setStep] = useState<"form" | "pending" | "done">("form");
   const [result, setResult] = useState<RegistrationResponse | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -84,7 +91,9 @@ export function JeunesForm({ eventId, eventName }: Props) {
   const countries = useMemo(() => COUNTRIES, []);
 
   const form = useForm<JeunesSchemaType>({
-    resolver: zodResolver(jeunesRegistrationSchema),
+    resolver: zodResolver(
+      withTshirt ? jeunesRegistrationSchema : jeunesNoTshirtSchema,
+    ),
     defaultValues: {
       country: "Bénin",
     },
@@ -186,7 +195,7 @@ export function JeunesForm({ eventId, eventName }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [eventId]);
+  }, [eventId, PENDING_PAYMENT_KEY, JDJ_REGISTRATION_FEE]);
 
   const pollPaymentStatus = useCallback(
     async (reference: string, formData: JeunesSchemaType) => {
@@ -234,7 +243,7 @@ export function JeunesForm({ eventId, eventName }: Props) {
         );
       }, PAYMENT_TIMEOUT_MS);
     },
-    [eventId, stopPolling],
+    [eventId, stopPolling, PENDING_PAYMENT_KEY, JDJ_REGISTRATION_FEE],
   );
 
   const onSubmit = handleSubmit(
@@ -257,7 +266,7 @@ export function JeunesForm({ eventId, eventName }: Props) {
             city: data.city,
             country: data.country,
             church: data.church ?? "",
-            tshirtSize: data.tshirtSize,
+            tshirtSize: data.tshirtSize ?? "",
             pickupLocation: data.pickupLocation,
             paymentNetwork: data.paymentNetwork,
             paymentPhone: data.paymentPhone,
@@ -417,15 +426,21 @@ export function JeunesForm({ eventId, eventName }: Props) {
             </div>
           )}
 
-          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-            <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
-              <p className="text-xs text-gray-500 uppercase tracking-wide">
-                Taille de t-shirt
-              </p>
-              <p className="text-sm font-semibold text-gray-800">
-                {result.participant.tshirtSize}
-              </p>
-            </div>
+          <div
+            className={`mt-6 grid grid-cols-1 gap-3 text-left ${
+              withTshirt ? "sm:grid-cols-2" : ""
+            }`}
+          >
+            {withTshirt && (
+              <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
+                <p className="text-xs text-gray-500 uppercase tracking-wide">
+                  Taille de t-shirt
+                </p>
+                <p className="text-sm font-semibold text-gray-800">
+                  {result.participant.tshirtSize}
+                </p>
+              </div>
+            )}
             <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
               <p className="text-xs text-gray-500 uppercase tracking-wide">
                 Lieu de prise en charge
@@ -660,7 +675,12 @@ export function JeunesForm({ eventId, eventName }: Props) {
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+        <div
+          className={`grid grid-cols-1 gap-4 pt-1 ${
+            withTshirt ? "sm:grid-cols-2" : ""
+          }`}
+        >
+          {withTshirt && (
           <div>
             <Label htmlFor="jdj-tshirt" className="field-label">
               Taille de t-shirt <span className="required-star">*</span>
@@ -692,6 +712,7 @@ export function JeunesForm({ eventId, eventName }: Props) {
               </p>
             )}
           </div>
+          )}
           <div>
             <Label htmlFor="jdj-pickup" className="field-label">
               Lieu de prise en charge <span className="required-star">*</span>

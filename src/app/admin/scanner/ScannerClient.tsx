@@ -26,6 +26,7 @@ import {
   CONFERENCE_EVENT_NAME,
 } from "@/features/conference/constants";
 import { JDJ_EVENT_NAME } from "@/features/jeunes/constants";
+import { WORSHIP_CONFIG } from "@/features/worship/constants";
 import type { CheckInResult } from "@/types/registration.types";
 
 const READER_ELEMENT_ID = "qr-reader";
@@ -33,6 +34,7 @@ const READER_ELEMENT_ID = "qr-reader";
 const SAME_CODE_COOLDOWN_MS = 5_000;
 
 const EVENT_OPTIONS = [
+  { id: WORSHIP_CONFIG.eventId, name: WORSHIP_CONFIG.eventName },
   { id: CAMP_EVENT_ID, name: CAMP_EVENT_NAME },
   { id: SEMINAIRE_EVENT_ID, name: SEMINAIRE_EVENT_NAME },
   { id: CONFERENCE_EVENT_ID, name: CONFERENCE_EVENT_NAME },

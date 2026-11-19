@@ -4,6 +4,7 @@ const ADMIN_LINKS = [
   { href: "/admin/suggestions", label: "Suggestions" },
   { href: "/admin/recruitments", label: "Recrutements" },
   { href: "/admin/jeunes", label: "Jeûne des Jeunes" },
+  { href: "/admin/worship", label: "Worship & Praise" },
   { href: "/admin/seminaire", label: "Séminaire" },
   { href: "/admin/conference", label: "Conférence Pro" },
   { href: "/admin/camp", label: "Camp" },

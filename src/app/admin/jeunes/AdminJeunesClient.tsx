@@ -53,10 +53,10 @@ import {
   TSHIRT_SIZES,
   PICKUP_LOCATIONS,
   PAYMENT_NETWORKS,
-  JDJ_REGISTRATION_FEE,
+  JDJ_CONFIG,
+  type PaidEventConfig,
 } from "@/features/jeunes/constants";
-
-const JDJ_EVENT_ID = process.env.NEXT_PUBLIC_JDJ_EVENT_ID || "";
+import type { AdminSection } from "@/components/shared/AdminNav";
 
 const NETWORK_LABELS: Record<string, string> = {
   mtn: "MTN",
@@ -79,7 +79,15 @@ function formatAmount(amount?: number): string {
   return `${amount.toLocaleString("fr-FR")} FCFA`;
 }
 
-export function AdminJeunesClient() {
+export function AdminJeunesClient({
+  config = JDJ_CONFIG,
+  section = "/admin/jeunes",
+}: {
+  /** Événement payant affiché ; Jeûne des Jeunes par défaut. */
+  config?: PaidEventConfig;
+  section?: AdminSection;
+} = {}) {
+  const JDJ_EVENT_ID = config.eventId;
   const { user, isChecking, logout } = useAdminAuth();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<AdminRegistration | null>(null);
@@ -102,7 +110,7 @@ export function AdminJeunesClient() {
   };
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["jeunes-paid-registrations", page, appliedFilters],
+    queryKey: ["paid-registrations", page, appliedFilters],
     queryFn: () => registrationService.list({ ...appliedFilters, page, limit: 20 }),
     enabled: !isChecking && !!user,
   });
@@ -112,7 +120,7 @@ export function AdminJeunesClient() {
     isError: statsError,
     refetch: refetchStats,
   } = useQuery({
-    queryKey: ["jeunes-registrations-stats", JDJ_EVENT_ID],
+    queryKey: ["paid-registrations-stats", JDJ_EVENT_ID],
     queryFn: () =>
       registrationService.stats({
         eventId: hasEventId ? JDJ_EVENT_ID : undefined,
@@ -148,7 +156,7 @@ export function AdminJeunesClient() {
         paid: true,
       });
       const url = URL.createObjectURL(blob);
-      downloadFile(url, "inscrits-jeunes-des-jeunes.pdf");
+      downloadFile(url, config.pdfFileName);
       URL.revokeObjectURL(url);
       toast.success("PDF généré avec succès.");
     } catch (error) {
@@ -174,12 +182,12 @@ export function AdminJeunesClient() {
           <div>
             <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
               <Wallet className="w-5 h-5 text-royal-600" />
-              Payements — Jeûne des Jeunes
+              Payements — {config.eventName}
             </h1>
             {user && <p className="text-xs text-gray-500">{user.email}</p>}
           </div>
           <div className="flex items-center gap-2">
-            <AdminNav active="/admin/jeunes" />
+            <AdminNav active={section} />
             <Button
               variant="outline"
               size="sm"
@@ -217,7 +225,7 @@ export function AdminJeunesClient() {
         {!hasEventId && (
           <div className="form-section text-center py-6 text-sm text-amber-700 border border-amber-200 bg-amber-50">
             Configuration requise : renseignez{" "}
-            <code className="font-mono text-xs">NEXT_PUBLIC_JDJ_EVENT_ID</code>{" "}
+            <code className="font-mono text-xs">{config.envVarName}</code>{" "}
             (identifiant de l'événement) pour filtrer les paiements.
           </div>
         )}
@@ -272,14 +280,16 @@ export function AdminJeunesClient() {
 
             {stats && (
               <div className="space-y-3">
-                <StatChips
-                  title="Taille de t-shirt"
-                  icon={<Shirt className="w-3.5 h-3.5" />}
-                  items={stats.byTshirtSize}
-                  activeValue={filters.tshirtSize ?? ""}
-                  filterKey="tshirtSize"
-                  onToggle={toggleFilter}
-                />
+                {config.withTshirt && (
+                  <StatChips
+                    title="Taille de t-shirt"
+                    icon={<Shirt className="w-3.5 h-3.5" />}
+                    items={stats.byTshirtSize}
+                    activeValue={filters.tshirtSize ?? ""}
+                    filterKey="tshirtSize"
+                    onToggle={toggleFilter}
+                  />
+                )}
                 <StatChips
                   title="Lieu de prise en charge"
                   icon={<MapPin className="w-3.5 h-3.5" />}
@@ -346,7 +356,7 @@ export function AdminJeunesClient() {
             </span>{" "}
             personne
             {(stats?.total ?? data.meta.total) > 1 ? "s" : ""} ont payé pour
-            le Jeûne des Jeunes.
+            « {config.eventName} ».
             {stats && data.meta.total !== stats.total && (
               <span className="text-gray-400">
                 {" "}
@@ -414,6 +424,7 @@ export function AdminJeunesClient() {
 
       <RattrapageDialog
         eventId={JDJ_EVENT_ID}
+        config={config}
         open={showRattrapage}
         onClose={() => setShowRattrapage(false)}
         onCreated={() => {
@@ -643,7 +654,7 @@ const EMPTY_RATTRAPAGE_FORM = {
   pickupLocation: "",
   paymentNetwork: "",
   paymentPhone: "",
-  paymentAmount: JDJ_REGISTRATION_FEE,
+  paymentAmount: JDJ_CONFIG.fee,
 };
 
 type RattrapageStringField = Exclude<
@@ -653,21 +664,26 @@ type RattrapageStringField = Exclude<
 
 function RattrapageDialog({
   eventId,
+  config,
   open,
   onClose,
   onCreated,
 }: {
   eventId: string;
+  config: PaidEventConfig;
   open: boolean;
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const [form, setForm] = useState(EMPTY_RATTRAPAGE_FORM);
+  const [form, setForm] = useState({
+    ...EMPTY_RATTRAPAGE_FORM,
+    paymentAmount: config.fee,
+  });
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (open) setForm(EMPTY_RATTRAPAGE_FORM);
-  }, [open]);
+    if (open) setForm({ ...EMPTY_RATTRAPAGE_FORM, paymentAmount: config.fee });
+  }, [open, config.fee]);
 
   const set =
     (key: RattrapageStringField) =>
@@ -690,7 +706,7 @@ function RattrapageDialog({
     }
     if (!eventId) {
       toast.error(
-        "Identifiant d'événement manquant (NEXT_PUBLIC_JDJ_EVENT_ID).",
+        `Identifiant d'événement manquant (${config.envVarName}).`,
       );
       return;
     }
@@ -837,7 +853,12 @@ function RattrapageDialog({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              config.withTshirt ? "sm:grid-cols-2" : ""
+            }`}
+          >
+            {config.withTshirt && (
             <div>
               <Label htmlFor="rt-tshirt" className="field-label">
                 Taille de t-shirt
@@ -855,6 +876,7 @@ function RattrapageDialog({
                 </SelectContent>
               </Select>
             </div>
+            )}
             <div>
               <Label htmlFor="rt-pickup" className="field-label">
                 Lieu de prise en charge

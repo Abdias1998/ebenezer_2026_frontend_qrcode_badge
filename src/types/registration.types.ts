@@ -22,7 +22,7 @@ export interface JeunesRegistrationData {
   city: string;
   country: string;
   church?: string;
-  tshirtSize: string;
+  tshirtSize?: string;
   pickupLocation: string;
   paymentNetwork: string;
   paymentPhone: string;
