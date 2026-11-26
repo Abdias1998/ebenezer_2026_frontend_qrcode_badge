@@ -227,6 +227,8 @@ export interface RegistrationStats {
   byProfession: { value: string; count: number }[];
   /** Nombre de présents par séance (date AAAA-MM-JJ). */
   bySession?: { value: string; count: number }[];
+  /** Somme des montants payés (FCFA). */
+  totalAmount?: number;
 }
 
 export interface RegistrationListParams {
@@ -251,18 +253,32 @@ export interface RegistrationListParams {
   search?: string;
 }
 
+/**
+ * Résultat d'un contrôle de billet :
+ * - `checked-in` : billet valide, entrée enregistrée à l'instant ;
+ * - `already-checked-in` : billet déjà scanné (heure + agent du 1er scan) ;
+ * - `valid` : billet valide, jamais scanné (vérification sans pointage).
+ */
+export type CheckInOutcome = "checked-in" | "already-checked-in" | "valid";
+
 export interface CheckInResult {
+  outcome: CheckInOutcome;
   alreadyCheckedIn: boolean;
-  checkedInAt: string;
+  checkedInAt?: string;
+  checkedInBy?: string;
   registration: {
     id: string;
     registrationNumber: string;
     status: string;
+    paymentAmount?: number;
+    paymentNetwork?: string;
+    createdAt?: string;
   };
   participant: {
     firstName?: string;
     lastName?: string;
     gender?: string;
+    email?: string;
     phone?: string;
     city?: string;
     country?: string;
@@ -270,8 +286,10 @@ export interface CheckInResult {
     title?: string;
     profession?: string;
     company?: string;
+    pickupLocation?: string;
+    tshirtSize?: string;
   };
-  event: { id: string; name?: string };
+  event: { id: string; name?: string; singleCheckIn?: boolean };
 }
 
 export interface ApiError {

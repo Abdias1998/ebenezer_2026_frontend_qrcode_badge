@@ -1,21 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Church,
+  Bus,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   Download,
+  Eye,
   FileDown,
-  LogOut,
   Mail,
-  MapPin,
   Phone,
+  QrCode,
+  RefreshCw,
+  ScanLine,
   Search,
-  Shirt,
   Ticket,
-  User,
   UserPlus,
+  Users,
   Wallet,
   X,
 } from "lucide-react";
@@ -41,10 +46,16 @@ import {
 import { LoadingState } from "@/components/shared/LoadingState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { useAdminAuth } from "@/hooks/useAdminAuth";
-import { AdminNav } from "@/components/shared/AdminNav";
-import { StatChips } from "@/features/admin/components/StatChips";
+import { AdminShell, type AdminSection } from "@/components/shared/AdminNav";
 import { registrationService } from "@/services/registration.service";
-import { downloadFile, downloadImage, formatDate } from "@/lib/utils";
+import { attendanceService } from "@/services/attendance.service";
+import { downloadFile, downloadImage, cn } from "@/lib/utils";
+import {
+  formatClock,
+  formatDayClock,
+  wordingFor,
+  type CheckInWording,
+} from "@/features/admin/scanEvents";
 import type {
   AdminRegistration,
   RegistrationListParams,
@@ -56,7 +67,6 @@ import {
   JDJ_CONFIG,
   type PaidEventConfig,
 } from "@/features/jeunes/constants";
-import type { AdminSection } from "@/components/shared/AdminNav";
 
 const NETWORK_LABELS: Record<string, string> = {
   mtn: "MTN",
@@ -64,19 +74,89 @@ const NETWORK_LABELS: Record<string, string> = {
   celtiis_bj: "Celtiis",
 };
 
-const STATUS_CONFIG: Record<
-  string,
-  { label: string; variant: "warning" | "success" | "royal" | "destructive" }
-> = {
-  pending: { label: "En attente", variant: "warning" },
-  confirmed: { label: "Confirmé", variant: "success" },
-  "checked-in": { label: "Présent", variant: "royal" },
-  cancelled: { label: "Annulé", variant: "destructive" },
-};
+const PAGE_SIZE = 25;
+const REFRESH_INTERVAL_MS = 20_000;
+
+type PresenceFilter = "" | "checked-in" | "confirmed";
 
 function formatAmount(amount?: number): string {
   if (amount == null) return "";
   return `${amount.toLocaleString("fr-FR")} FCFA`;
+}
+
+function fullNameOf(registration: AdminRegistration): string {
+  return (
+    `${registration.participant?.firstName ?? ""} ${
+      registration.participant?.lastName ?? ""
+    }`.trim() || "Participant"
+  );
+}
+
+function StatusBadge({
+  registration,
+  wording,
+}: {
+  registration: AdminRegistration;
+  wording: CheckInWording;
+}) {
+  switch (registration.status) {
+    case "checked-in":
+      return (
+        <Badge variant="success" className="whitespace-nowrap">
+          <CheckCircle2 className="h-3 w-3" />
+          {wording.done}
+          {registration.checkedInAt && ` · ${formatClock(registration.checkedInAt)}`}
+        </Badge>
+      );
+    case "confirmed":
+      return (
+        <Badge variant="secondary" className="whitespace-nowrap text-gray-600">
+          <Clock className="h-3 w-3" />
+          {wording.pending}
+        </Badge>
+      );
+    case "cancelled":
+      return <Badge variant="destructive">Annulé</Badge>;
+    default:
+      return <Badge variant="warning">Paiement en attente</Badge>;
+  }
+}
+
+function KpiCard({
+  label,
+  value,
+  hint,
+  icon,
+  tone,
+  children,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+  icon: ReactNode;
+  tone: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-sm font-medium text-gray-500">{label}</p>
+        <span
+          className={cn(
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg [&>svg]:h-4 [&>svg]:w-4",
+            tone,
+          )}
+        >
+          {icon}
+        </span>
+      </div>
+      <p className="mt-1 text-2xl font-bold tabular-nums text-gray-900 sm:text-3xl">
+        {value}
+      </p>
+      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
+      {children}
+    </div>
+  );
 }
 
 export function AdminJeunesClient({
@@ -87,47 +167,77 @@ export function AdminJeunesClient({
   config?: PaidEventConfig;
   section?: AdminSection;
 } = {}) {
-  const JDJ_EVENT_ID = config.eventId;
+  const EVENT_ID = config.eventId;
+  const wording = wordingFor(EVENT_ID);
   const { user, isChecking, logout } = useAdminAuth();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<AdminRegistration | null>(null);
   const [showRattrapage, setShowRattrapage] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [filters, setFilters] = useState<RegistrationListParams>({});
+  const [presence, setPresence] = useState<PresenceFilter>("");
 
-  const hasEventId = JDJ_EVENT_ID.length > 0;
+  const hasEventId = EVENT_ID.length > 0;
+  const enabled = !isChecking && !!user && hasEventId;
 
-  const appliedFilters = {
-    eventId: hasEventId ? JDJ_EVENT_ID : undefined,
+  const appliedFilters: RegistrationListParams = {
+    eventId: EVENT_ID,
     paid: true,
     tshirtSize: filters.tshirtSize || undefined,
     pickupLocation: filters.pickupLocation || undefined,
     city: filters.city || undefined,
     church: filters.church || undefined,
     paymentNetwork: filters.paymentNetwork || undefined,
-    status: filters.status || undefined,
+    status: presence || undefined,
     search: filters.search || undefined,
   };
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, refetch, isFetching, dataUpdatedAt } = useQuery({
     queryKey: ["paid-registrations", page, appliedFilters],
-    queryFn: () => registrationService.list({ ...appliedFilters, page, limit: 20 }),
-    enabled: !isChecking && !!user,
+    queryFn: () =>
+      registrationService.list({ ...appliedFilters, page, limit: PAGE_SIZE }),
+    enabled,
+    refetchInterval: REFRESH_INTERVAL_MS,
   });
 
-  const {
-    data: stats,
-    isError: statsError,
-    refetch: refetchStats,
-  } = useQuery({
-    queryKey: ["paid-registrations-stats", JDJ_EVENT_ID],
-    queryFn: () =>
-      registrationService.stats({
-        eventId: hasEventId ? JDJ_EVENT_ID : undefined,
-        paid: true,
-      }),
-    enabled: !isChecking && !!user,
+  const { data: stats, refetch: refetchStats } = useQuery({
+    queryKey: ["paid-registrations-stats", EVENT_ID],
+    queryFn: () => registrationService.stats({ eventId: EVENT_ID, paid: true }),
+    enabled,
+    refetchInterval: REFRESH_INTERVAL_MS,
   });
+
+  const refreshAll = () => {
+    queryClient.invalidateQueries({ queryKey: ["paid-registrations"] });
+    queryClient.invalidateQueries({ queryKey: ["paid-registrations-stats"] });
+  };
+
+  const checkInMutation = useMutation({
+    mutationFn: (registrationId: string) =>
+      attendanceService.checkIn(registrationId, EVENT_ID),
+    onSuccess: (result) => {
+      const name = `${result.participant.firstName ?? ""} ${
+        result.participant.lastName ?? ""
+      }`.trim();
+      if (result.alreadyCheckedIn) {
+        toast.warning(
+          `${name} : déjà ${wording.done.toLowerCase()} (${formatDayClock(result.checkedInAt)}).`,
+        );
+      } else {
+        toast.success(`${name} : ${wording.success.toLowerCase()}.`);
+      }
+      setSelected(null);
+      refreshAll();
+    },
+    onError: (error: any) =>
+      toast.error(error?.message || "Validation impossible."),
+  });
+
+  const total = stats?.total ?? 0;
+  const checkedIn = stats?.byStatus.find((s) => s.value === "checked-in")?.count ?? 0;
+  const remaining = Math.max(total - checkedIn, 0);
+  const rate = total > 0 ? Math.round((checkedIn / total) * 100) : 0;
 
   const setFilter = (key: keyof RegistrationListParams, value: string) => {
     setFilters((f) => ({ ...f, [key]: value || undefined }));
@@ -135,24 +245,22 @@ export function AdminJeunesClient({
   };
 
   const toggleFilter = (key: keyof RegistrationListParams, value: string) => {
-    const isActive = filters[key] === value;
-    setFilter(key, isActive ? "" : value);
+    setFilter(key, filters[key] === value ? "" : value);
   };
+
+  const hasActiveFilters = !!presence || Object.values(filters).some((v) => !!v);
 
   const resetFilters = () => {
     setFilters({});
+    setPresence("");
     setPage(1);
   };
 
   const handleExport = async () => {
-    if (!hasEventId) {
-      toast.error("Identifiant d'événement manquant.");
-      return;
-    }
     setExporting(true);
     try {
       const blob = await registrationService.exportListToPdf({
-        eventId: JDJ_EVENT_ID,
+        eventId: EVENT_ID,
         paid: true,
       });
       const url = URL.createObjectURL(blob);
@@ -167,436 +275,537 @@ export function AdminJeunesClient({
     }
   };
 
-  if (isChecking) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <LoadingState message="Vérification de la session..." />
-      </div>
-    );
-  }
+  const pickupOptions =
+    stats?.byPickupLocation.length
+      ? stats.byPickupLocation
+      : PICKUP_LOCATIONS.map((value) => ({ value, count: 0 }));
 
   return (
-    <main className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-10">
-        <div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              <Wallet className="w-5 h-5 text-royal-600" />
-              Payements — {config.eventName}
-            </h1>
-            {user && <p className="text-xs text-gray-500">{user.email}</p>}
+    <AdminShell
+      section={section}
+      title={config.eventName}
+      subtitle={
+        dataUpdatedAt
+          ? `Inscriptions payées · actualisé à ${formatClock(new Date(dataUpdatedAt).toISOString())}`
+          : "Inscriptions payées"
+      }
+      icon={<Wallet />}
+      user={user}
+      isChecking={isChecking}
+      onLogout={logout}
+      actions={
+        <>
+          <Button asChild variant="royal" size="sm" className="gap-1.5" disabled={!hasEventId}>
+            <Link href={`/admin/scanner?event=${EVENT_ID}`}>
+              <ScanLine className="h-3.5 w-3.5" />
+              Scanner les billets
+            </Link>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={!hasEventId}
+            onClick={() => setShowRattrapage(true)}
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            Rattrapage
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={exporting || !hasEventId}
+            onClick={handleExport}
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            {exporting ? "Génération..." : "PDF"}
+          </Button>
+        </>
+      }
+    >
+      {!hasEventId ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-800">
+          Configuration requise : renseignez{" "}
+          <code className="font-mono text-xs">{config.envVarName}</code>{" "}
+          (identifiant de l&apos;événement).
+        </div>
+      ) : (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <KpiCard
+              label="Inscrits payés"
+              value={total.toLocaleString("fr-FR")}
+              icon={<Users />}
+              tone="bg-navy-50 text-navy-700"
+            />
+            <KpiCard
+              label="Montant encaissé"
+              value={
+                <span className="text-xl sm:text-2xl">
+                  {(stats?.totalAmount ?? 0).toLocaleString("fr-FR")}
+                  <span className="ml-1 text-sm font-semibold text-gray-500">FCFA</span>
+                </span>
+              }
+              hint={`${formatAmount(config.fee)} par personne`}
+              icon={<Wallet />}
+              tone="bg-gold-50 text-gold-700"
+            />
+            <KpiCard
+              label={`${wording.done}s`}
+              value={checkedIn.toLocaleString("fr-FR")}
+              hint={`${rate} % des inscrits`}
+              icon={<Bus />}
+              tone="bg-green-50 text-green-700"
+            >
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-gray-100">
+                <div
+                  className="h-full rounded-full bg-green-500 transition-all"
+                  style={{ width: `${rate}%` }}
+                />
+              </div>
+            </KpiCard>
+            <KpiCard
+              label={wording.pending}
+              value={remaining.toLocaleString("fr-FR")}
+              hint="Billets jamais scannés"
+              icon={<Clock />}
+              tone="bg-gray-100 text-gray-600"
+            />
           </div>
-          <div className="flex items-center gap-2">
-            <AdminNav active={section} />
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              disabled={!hasEventId}
-              onClick={() => setShowRattrapage(true)}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              Rattrapage
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              disabled={exporting}
-              onClick={handleExport}
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              {exporting ? "Génération..." : "Exporter le PDF"}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={logout}
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Déconnexion
-            </Button>
+
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px]">
+            <section className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white">
+              <div className="space-y-3 border-b border-gray-200 p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="grid w-full grid-cols-3 rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs font-medium sm:inline-flex sm:w-auto sm:text-sm">
+                    {(
+                      [
+                        ["", "Tous", total],
+                        ["checked-in", `${wording.done}s`, checkedIn],
+                        ["confirmed", wording.pending, remaining],
+                      ] as const
+                    ).map(([value, label, count]) => (
+                      <button
+                        key={value || "all"}
+                        type="button"
+                        onClick={() => {
+                          setPresence(value);
+                          setPage(1);
+                        }}
+                        className={cn(
+                          "rounded-md px-2 py-1.5 leading-tight transition-colors sm:px-3",
+                          presence === value
+                            ? "bg-white text-gray-900 shadow-sm"
+                            : "text-gray-500 hover:text-gray-800",
+                        )}
+                      >
+                        {label}
+                        <span className="ml-1.5 text-xs tabular-nums text-gray-400">
+                          {count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      refetch();
+                      refetchStats();
+                    }}
+                    className="ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+                  >
+                    <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
+                    Actualiser
+                  </button>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <Input
+                      className="h-10 pl-9"
+                      placeholder="Nom, téléphone, e-mail, n° de billet"
+                      value={filters.search ?? ""}
+                      onChange={(e) => setFilter("search", e.target.value)}
+                    />
+                  </div>
+                  <Select
+                    value={filters.pickupLocation ?? ""}
+                    onValueChange={(v) => setFilter("pickupLocation", v)}
+                  >
+                    <SelectTrigger className="h-10">
+                      <SelectValue placeholder="Lieu de prise en charge" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      {pickupOptions.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.value}
+                          {item.count > 0 && ` (${item.count})`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={filters.paymentNetwork ?? ""}
+                    onValueChange={(v) => setFilter("paymentNetwork", v)}
+                  >
+                    <SelectTrigger className="h-10">
+                      <SelectValue placeholder="Réseau de paiement" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PAYMENT_NETWORKS.map((network) => (
+                        <SelectItem key={network.value} value={network.value}>
+                          {network.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {(config.withTshirt || hasActiveFilters) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {config.withTshirt && (
+                      <Select
+                        value={filters.tshirtSize ?? ""}
+                        onValueChange={(v) => setFilter("tshirtSize", v)}
+                      >
+                        <SelectTrigger className="h-9 w-44">
+                          <SelectValue placeholder="Taille de t-shirt" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {TSHIRT_SIZES.map((size) => (
+                            <SelectItem key={size} value={size}>
+                              {size}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                    {hasActiveFilters && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="gap-1.5 text-gray-600"
+                        onClick={resetFilters}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Effacer les filtres
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {isLoading && <LoadingState message="Chargement des inscriptions..." />}
+
+              {isError && (
+                <div className="p-4">
+                  <ErrorState
+                    type="network"
+                    onRetry={() => refetch()}
+                    message="Impossible de charger les inscriptions."
+                  />
+                </div>
+              )}
+
+              {data && data.items.length === 0 && (
+                <div className="px-4 py-16 text-center text-sm text-gray-500">
+                  {hasActiveFilters
+                    ? "Aucune inscription ne correspond à ces filtres."
+                    : "Aucun paiement enregistré pour le moment."}
+                </div>
+              )}
+
+              {data && data.items.length > 0 && (
+                <>
+                  {/* Tableau (écrans larges) */}
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                        <tr>
+                          <th className="px-4 py-3">Participant</th>
+                          <th className="px-4 py-3">Contact</th>
+                          <th className="px-4 py-3">Prise en charge</th>
+                          <th className="px-4 py-3">Paiement</th>
+                          <th className="px-4 py-3">Statut</th>
+                          <th className="px-4 py-3 text-right">
+                            <span className="sr-only">Actions</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {data.items.map((registration) => (
+                          <tr
+                            key={registration._id}
+                            className="cursor-pointer hover:bg-gray-50"
+                            onClick={() => setSelected(registration)}
+                          >
+                            <td className="min-w-[200px] px-4 py-3">
+                              <p className="font-medium text-gray-900">
+                                {fullNameOf(registration)}
+                              </p>
+                              <p className="whitespace-nowrap font-mono text-xs text-gray-500">
+                                {registration.registrationNumber}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 text-gray-600">
+                              <p className="whitespace-nowrap">
+                                {registration.participant?.phone}
+                              </p>
+                              <p className="max-w-[200px] truncate text-xs text-gray-400">
+                                {registration.participant?.email}
+                              </p>
+                            </td>
+                            <td className="max-w-[220px] px-4 py-3 text-gray-700">
+                              <p className="truncate">
+                                {registration.participant?.pickupLocation || "—"}
+                              </p>
+                              <p className="truncate text-xs text-gray-400">
+                                {registration.participant?.city}
+                              </p>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <p className="font-medium tabular-nums text-gray-900">
+                                {formatAmount(registration.paymentAmount) || "—"}
+                              </p>
+                              <p className="text-xs text-gray-400">
+                                {registration.paymentNetwork
+                                  ? NETWORK_LABELS[registration.paymentNetwork] ??
+                                    registration.paymentNetwork
+                                  : ""}
+                                {registration.paymentNetwork && " · "}
+                                {new Date(registration.createdAt).toLocaleDateString(
+                                  "fr-FR",
+                                  { day: "2-digit", month: "short" },
+                                )}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3">
+                              <StatusBadge registration={registration} wording={wording} />
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="gap-1.5 text-gray-600"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelected(registration);
+                                }}
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                Détails
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Liste (mobile) */}
+                  <ul className="divide-y divide-gray-100 md:hidden">
+                    {data.items.map((registration) => (
+                      <li key={registration._id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelected(registration)}
+                          className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-gray-50"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium text-gray-900">
+                              {fullNameOf(registration)}
+                            </p>
+                            <p className="font-mono text-xs text-gray-500">
+                              {registration.registrationNumber}
+                            </p>
+                            {registration.participant?.pickupLocation && (
+                              <p className="mt-1 flex items-center gap-1 truncate text-xs text-gray-500">
+                                <Bus className="h-3 w-3 shrink-0" />
+                                {registration.participant.pickupLocation}
+                              </p>
+                            )}
+                          </div>
+                          <StatusBadge registration={registration} wording={wording} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-gray-200 px-4 py-3 text-sm text-gray-500">
+                    <span>
+                      {(data.meta.page - 1) * data.meta.limit + 1}–
+                      {Math.min(data.meta.page * data.meta.limit, data.meta.total)} sur{" "}
+                      {data.meta.total}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={page <= 1}
+                        onClick={() => setPage((p) => p - 1)}
+                        aria-label="Page précédente"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </Button>
+                      <span className="px-2 tabular-nums">
+                        {data.meta.page} / {data.meta.pages}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={page >= data.meta.pages}
+                        onClick={() => setPage((p) => p + 1)}
+                        aria-label="Page suivante"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+
+            <aside className="space-y-4">
+              <BreakdownCard
+                title="Par lieu de prise en charge"
+                icon={<Bus className="h-4 w-4" />}
+                items={stats?.byPickupLocation ?? []}
+                total={total}
+                active={filters.pickupLocation ?? ""}
+                onSelect={(v) => toggleFilter("pickupLocation", v)}
+              />
+              <BreakdownCard
+                title="Par ville"
+                items={stats?.byCity ?? []}
+                total={total}
+                active={filters.city ?? ""}
+                onSelect={(v) => toggleFilter("city", v)}
+                limit={6}
+              />
+              <BreakdownCard
+                title="Par église"
+                items={stats?.byChurch ?? []}
+                total={total}
+                active={filters.church ?? ""}
+                onSelect={(v) => toggleFilter("church", v)}
+                limit={6}
+              />
+            </aside>
           </div>
         </div>
-      </div>
+      )}
 
-      <div className="max-w-3xl mx-auto px-4 py-6 space-y-3">
-        {!hasEventId && (
-          <div className="form-section text-center py-6 text-sm text-amber-700 border border-amber-200 bg-amber-50">
-            Configuration requise : renseignez{" "}
-            <code className="font-mono text-xs">{config.envVarName}</code>{" "}
-            (identifiant de l'événement) pour filtrer les paiements.
-          </div>
-        )}
-
-        {hasEventId && (
-          <div className="form-section space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="relative sm:col-span-2">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                <Input
-                  className="pl-9"
-                  placeholder="Rechercher (nom, prénom, email, téléphone)"
-                  value={filters.search ?? ""}
-                  onChange={(e) => setFilter("search", e.target.value)}
-                />
-              </div>
-              <div>
-                <Select
-                  value={filters.paymentNetwork ?? ""}
-                  onValueChange={(v) => setFilter("paymentNetwork", v)}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Réseau de paiement" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PAYMENT_NETWORKS.map((network) => (
-                      <SelectItem key={network.value} value={network.value}>
-                        {network.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Select
-                  value={filters.status ?? ""}
-                  onValueChange={(v) => setFilter("status", v)}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Statut" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(STATUS_CONFIG).map(([value, cfg]) => (
-                      <SelectItem key={value} value={value}>
-                        {cfg.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            {stats && (
-              <div className="space-y-3">
-                {config.withTshirt && (
-                  <StatChips
-                    title="Taille de t-shirt"
-                    icon={<Shirt className="w-3.5 h-3.5" />}
-                    items={stats.byTshirtSize}
-                    activeValue={filters.tshirtSize ?? ""}
-                    filterKey="tshirtSize"
-                    onToggle={toggleFilter}
-                  />
-                )}
-                <StatChips
-                  title="Lieu de prise en charge"
-                  icon={<MapPin className="w-3.5 h-3.5" />}
-                  items={stats.byPickupLocation}
-                  activeValue={filters.pickupLocation ?? ""}
-                  filterKey="pickupLocation"
-                  onToggle={toggleFilter}
-                />
-                <StatChips
-                  title="Ville"
-                  icon={<MapPin className="w-3.5 h-3.5" />}
-                  items={stats.byCity}
-                  activeValue={filters.city ?? ""}
-                  filterKey="city"
-                  onToggle={toggleFilter}
-                />
-                <StatChips
-                  title="Église / organisation"
-                  icon={<Church className="w-3.5 h-3.5" />}
-                  items={stats.byChurch}
-                  activeValue={filters.church ?? ""}
-                  filterKey="church"
-                  onToggle={toggleFilter}
-                />
-              </div>
-            )}
-
-            {Object.values(filters).some((v) => !!v) && !statsError && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5 text-gray-600"
-                onClick={resetFilters}
-              >
-                <X className="w-3.5 h-3.5" />
-                Réinitialiser les filtres
-              </Button>
-            )}
-          </div>
-        )}
-
-        {statsError && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            <span>
-              Impossible de charger les compteurs (lieux, tailles). Assurez-vous
-              que le backend a été redémarré avec les dernières modifications.
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0"
-              onClick={() => refetchStats()}
-            >
-              Réessayer
-            </Button>
-          </div>
-        )}
-
-        {data && (
-          <p className="text-sm text-gray-500">
-            Nombre d'inscrits :{" "}
-            <span className="font-semibold text-gray-700">
-              {stats?.total ?? data.meta.total}
-            </span>{" "}
-            personne
-            {(stats?.total ?? data.meta.total) > 1 ? "s" : ""} ont payé pour
-            « {config.eventName} ».
-            {stats && data.meta.total !== stats.total && (
-              <span className="text-gray-400">
-                {" "}
-                — {data.meta.total} résultat
-                {data.meta.total > 1 ? "s" : ""} correspondant
-                {data.meta.total > 1 ? "s" : ""} aux filtres.
-              </span>
-            )}
-          </p>
-        )}
-
-        {isLoading && <LoadingState message="Chargement des paiements..." />}
-
-        {isError && (
-          <ErrorState
-            type="network"
-            onRetry={() => refetch()}
-            message="Impossible de charger les paiements."
-          />
-        )}
-
-        {data && data.items.length === 0 && (
-          <div className="form-section text-center py-16 text-gray-500">
-            Aucun paiement enregistré pour le moment.
-          </div>
-        )}
-
-        {data?.items.map((registration) => (
-          <RegistrationCard
-            key={registration._id}
-            registration={registration}
-            onSelect={() => setSelected(registration)}
-          />
-        ))}
-
-        {data && data.meta.pages > 1 && (
-          <div className="flex items-center justify-center gap-2 pt-4">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-            >
-              Précédent
-            </Button>
-            <span className="text-sm text-gray-500">
-              Page {data.meta.page} / {data.meta.pages}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page >= data.meta.pages}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Suivant
-            </Button>
-          </div>
-        )}
-      </div>
-
-      <QrDialog
+      <DetailsDialog
         registration={selected}
+        wording={wording}
+        checkingIn={checkInMutation.isPending}
+        onCheckIn={(id) => checkInMutation.mutate(id)}
         onClose={() => setSelected(null)}
       />
 
       <RattrapageDialog
-        eventId={JDJ_EVENT_ID}
+        eventId={EVENT_ID}
         config={config}
         open={showRattrapage}
         onClose={() => setShowRattrapage(false)}
         onCreated={() => {
           setShowRattrapage(false);
-          refetch();
-          refetchStats();
+          refreshAll();
         }}
       />
-    </main>
+    </AdminShell>
   );
 }
 
-function RegistrationCard({
-  registration,
+function BreakdownCard({
+  title,
+  icon,
+  items,
+  total,
+  active,
   onSelect,
+  limit = 12,
 }: {
-  registration: AdminRegistration;
-  onSelect: () => void;
+  title: string;
+  icon?: ReactNode;
+  items: { value: string; count: number }[];
+  total: number;
+  active: string;
+  onSelect: (value: string) => void;
+  limit?: number;
 }) {
-  const statusCfg = STATUS_CONFIG[registration.status] ?? STATUS_CONFIG.pending;
-  const fullName = `${registration.participant?.firstName ?? ""} ${
-    registration.participant?.lastName ?? ""
-  }`.trim();
-  const network = registration.paymentNetwork
-    ? NETWORK_LABELS[registration.paymentNetwork] ??
-      registration.paymentNetwork
-    : null;
-  const amount = formatAmount(registration.paymentAmount);
-
+  if (items.length === 0) return null;
+  const max = Math.max(...items.map((i) => i.count), 1);
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="form-section"
-    >
-      <div className="flex items-start gap-4">
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <span className="font-semibold text-gray-900 truncate">
-              {fullName || "Participant"}
-            </span>
-            <Badge variant={statusCfg.variant} className="shrink-0">
-              {statusCfg.label}
-            </Badge>
-          </div>
-
-          <p className="text-xs font-mono text-gray-500 mb-2">
-            {registration.registrationNumber}
-          </p>
-
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
-            {registration.participant?.email && (
-              <span className="flex items-center gap-1 min-w-0">
-                <Mail className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                <span className="truncate">{registration.participant.email}</span>
-              </span>
-            )}
-            {registration.participant?.phone && (
-              <span className="flex items-center gap-1">
-                <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                {registration.participant.phone}
-              </span>
-            )}
-          </div>
-
-          <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-600">
-            {registration.participant?.tshirtSize && (
-              <span className="flex items-center gap-1">
-                <Shirt className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                T-shirt :{" "}
-                <span className="font-medium text-gray-700">
-                  {registration.participant.tshirtSize}
-                </span>
-              </span>
-            )}
-            {registration.participant?.pickupLocation && (
-              <span className="flex items-center gap-1 sm:col-span-2">
-                <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                Prise en charge :{" "}
-                <span className="font-medium text-gray-700 truncate">
-                  {registration.participant.pickupLocation}
-                </span>
-              </span>
-            )}
-            {registration.participant?.city && (
-              <span className="flex items-center gap-1">
-                <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                Ville :{" "}
-                <span className="font-medium text-gray-700">
-                  {registration.participant.city}
-                </span>
-              </span>
-            )}
-            {registration.participant?.country && (
-              <span className="flex items-center gap-1">
-                Pays :{" "}
-                <span className="font-medium text-gray-700">
-                  {registration.participant.country}
-                </span>
-              </span>
-            )}
-            {registration.participant?.church && (
-              <span className="flex items-center gap-1 sm:col-span-2">
-                <Church className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                Église :{" "}
-                <span className="font-medium text-gray-700 truncate">
-                  {registration.participant.church}
-                </span>
-              </span>
-            )}
-          </div>
-
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
-            {network && (
-              <span>
-                Réseau :{" "}
-                <span className="font-medium text-gray-700">{network}</span>
-              </span>
-            )}
-            {registration.paymentPhone && (
-              <span>
-                Numéro Mobile Money :{" "}
-                <span className="font-medium text-gray-700">
-                  {registration.paymentPhone}
-                </span>
-              </span>
-            )}
-            {amount && (
-              <span>
-                Montant :{" "}
-                <span className="font-medium text-gray-700">{amount}</span>
-              </span>
-            )}
-          </div>
-
-          <p className="mt-2 text-xs text-gray-400">
-            Payé le {formatDate(registration.createdAt)}
-          </p>
-        </div>
-
-        {registration.qrCode && (
-          <button
-            type="button"
-            onClick={onSelect}
-            aria-label={`Voir le QR code ${registration.registrationNumber}`}
-            className="shrink-0 rounded-xl border border-gray-200 bg-white p-1 hover:border-royal-300 transition-colors"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={registration.qrCode}
-              alt="QR code"
-              className="w-20 h-20 sm:w-24 sm:h-24"
-            />
-          </button>
-        )}
-      </div>
-    </motion.div>
+    <div className="rounded-xl border border-gray-200 bg-white p-4">
+      <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-900">
+        {icon && <span className="text-gray-400">{icon}</span>}
+        {title}
+      </p>
+      <ul className="space-y-1">
+        {items.slice(0, limit).map((item) => (
+          <li key={item.value}>
+            <button
+              type="button"
+              onClick={() => onSelect(item.value)}
+              title={`${item.count} sur ${total}`}
+              className={cn(
+                "w-full rounded-md px-2 py-1.5 text-left transition-colors",
+                active === item.value ? "bg-royal-50 ring-1 ring-royal-200" : "hover:bg-gray-50",
+              )}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate text-gray-700">{item.value}</span>
+                <span className="font-semibold tabular-nums text-gray-900">{item.count}</span>
+              </div>
+              <div className="mt-1 h-1 overflow-hidden rounded-full bg-gray-100">
+                <div
+                  className={cn(
+                    "h-full rounded-full",
+                    active === item.value ? "bg-royal-500" : "bg-navy-400",
+                  )}
+                  style={{ width: `${(item.count / max) * 100}%` }}
+                />
+              </div>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-function QrDialog({
+function DetailRow({ label, value }: { label: string; value?: ReactNode }) {
+  if (!value) return null;
+  return (
+    <div className="flex gap-3 py-2 text-sm">
+      <dt className="w-36 shrink-0 text-gray-500">{label}</dt>
+      <dd className="min-w-0 flex-1 break-words font-medium text-gray-900">{value}</dd>
+    </div>
+  );
+}
+
+function DetailsDialog({
   registration,
+  wording,
+  checkingIn,
+  onCheckIn,
   onClose,
 }: {
   registration: AdminRegistration | null;
+  wording: CheckInWording;
+  checkingIn: boolean;
+  onCheckIn: (registrationId: string) => void;
   onClose: () => void;
 }) {
   if (!registration) return null;
 
-  const fullName = `${registration.participant?.firstName ?? ""} ${
-    registration.participant?.lastName ?? ""
-  }`.trim();
+  const p = registration.participant;
+  const network = registration.paymentNetwork
+    ? NETWORK_LABELS[registration.paymentNetwork] ?? registration.paymentNetwork
+    : undefined;
 
   const downloadQr = () => {
     if (!registration.qrCode) return;
@@ -606,36 +815,108 @@ function QrDialog({
 
   return (
     <Dialog open={!!registration} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Ticket className="w-5 h-5 text-royal-600" />
-            {registration.registrationNumber}
+            {fullNameOf(registration)}
           </DialogTitle>
-          <DialogDescription>{fullName || "Participant"}</DialogDescription>
+          <DialogDescription className="flex items-center gap-2">
+            <Ticket className="h-3.5 w-3.5" />
+            <span className="font-mono">{registration.registrationNumber}</span>
+            <StatusBadge registration={registration} wording={wording} />
+          </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col items-center gap-4 pt-2">
-          {registration.qrCode && (
-            <div className="rounded-2xl border border-gray-200 bg-white p-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={registration.qrCode}
-                alt={`QR ${registration.registrationNumber}`}
-                className="w-64 h-64"
-              />
-            </div>
-          )}
+        {registration.status === "confirmed" && (
           <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            onClick={downloadQr}
+            variant="royal"
+            size="lg"
+            className="w-full"
+            loading={checkingIn}
+            onClick={() => onCheckIn(registration.id || registration._id)}
           >
-            <Download className="w-3.5 h-3.5" />
-            Télécharger le QR
+            <CheckCircle2 className="h-5 w-5" />
+            {wording.action} (pointage manuel)
           </Button>
-        </div>
+        )}
+        {registration.status === "checked-in" && registration.checkedInAt && (
+          <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
+            {wording.done} le {formatDayClock(registration.checkedInAt)}.
+          </p>
+        )}
+
+        <dl className="divide-y divide-gray-100">
+          <DetailRow
+            label="Téléphone"
+            value={
+              p?.phone && (
+                <a href={`tel:${p.phone}`} className="inline-flex items-center gap-1.5 hover:underline">
+                  <Phone className="h-3.5 w-3.5 text-gray-400" />
+                  {p.phone}
+                </a>
+              )
+            }
+          />
+          <DetailRow
+            label="E-mail"
+            value={
+              p?.email && (
+                <a href={`mailto:${p.email}`} className="inline-flex items-center gap-1.5 hover:underline">
+                  <Mail className="h-3.5 w-3.5 text-gray-400" />
+                  {p.email}
+                </a>
+              )
+            }
+          />
+          <DetailRow label="Prise en charge" value={p?.pickupLocation} />
+          <DetailRow
+            label="Ville"
+            value={[p?.city, p?.country].filter(Boolean).join(", ")}
+          />
+          <DetailRow label="Église" value={p?.church} />
+          <DetailRow label="T-shirt" value={p?.tshirtSize} />
+          <DetailRow
+            label="Montant payé"
+            value={formatAmount(registration.paymentAmount)}
+          />
+          <DetailRow
+            label="Mobile Money"
+            value={[network, registration.paymentPhone].filter(Boolean).join(" · ")}
+          />
+          <DetailRow
+            label="Réf. paiement"
+            value={
+              registration.paymentRef && (
+                <span className="font-mono text-xs">{registration.paymentRef}</span>
+              )
+            }
+          />
+          <DetailRow label="Payé le" value={formatDayClock(registration.createdAt)} />
+        </dl>
+
+        {registration.qrCode && (
+          <div className="flex items-center gap-4 rounded-xl border border-gray-200 p-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={registration.qrCode}
+              alt={`QR ${registration.registrationNumber}`}
+              className="h-28 w-28 shrink-0"
+            />
+            <div className="space-y-2">
+              <p className="flex items-center gap-1.5 text-sm font-medium text-gray-900">
+                <QrCode className="h-4 w-4 text-gray-400" />
+                Billet (QR code)
+              </p>
+              <p className="text-xs text-gray-500">
+                À renvoyer au participant s&apos;il a perdu son billet.
+              </p>
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={downloadQr}>
+                <Download className="h-3.5 w-3.5" />
+                Télécharger
+              </Button>
+            </div>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

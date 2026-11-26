@@ -21,7 +21,12 @@ export function AdminLoginClient() {
     setIsSubmitting(true);
     try {
       await authService.login(email, password);
-      router.push("/admin/suggestions");
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.push(
+        next && next.startsWith("/admin/") && !next.startsWith("/admin/login")
+          ? next
+          : "/admin/worship",
+      );
     } catch (err: any) {
       setError(err?.message || "Identifiants invalides.");
     } finally {

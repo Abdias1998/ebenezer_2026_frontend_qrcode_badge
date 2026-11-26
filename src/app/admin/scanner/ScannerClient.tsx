@@ -7,64 +7,105 @@ import {
   AlertTriangle,
   CameraOff,
   CheckCircle2,
-  LogOut,
   ScanLine,
+  ShieldCheck,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { LoadingState } from "@/components/shared/LoadingState";
-import { AdminNav } from "@/components/shared/AdminNav";
+import { AdminShell } from "@/components/shared/AdminNav";
 import { useAdminAuth } from "@/hooks/useAdminAuth";
 import { attendanceService } from "@/services/attendance.service";
-import { CAMP_EVENT_ID, CAMP_EVENT_NAME } from "@/features/camp/constants";
+import { cn } from "@/lib/utils";
+import { SCAN_EVENTS, formatClock, wordingFor } from "@/features/admin/scanEvents";
 import {
-  SEMINAIRE_EVENT_ID,
-  SEMINAIRE_EVENT_NAME,
-} from "@/features/seminaire/constants";
-import {
-  CONFERENCE_EVENT_ID,
-  CONFERENCE_EVENT_NAME,
-} from "@/features/conference/constants";
-import { JDJ_EVENT_NAME } from "@/features/jeunes/constants";
-import { WORSHIP_CONFIG } from "@/features/worship/constants";
-import type { CheckInResult } from "@/types/registration.types";
+  TicketResultCard,
+  type TicketCheck,
+} from "@/features/admin/components/TicketResultCard";
 
 const READER_ELEMENT_ID = "qr-reader";
 /** Le même QR reste souvent devant la caméra : on l'ignore pendant ce délai. */
-const SAME_CODE_COOLDOWN_MS = 5_000;
+const SAME_CODE_COOLDOWN_MS = 4_000;
+const HISTORY_SIZE = 12;
 
-const EVENT_OPTIONS = [
-  { id: WORSHIP_CONFIG.eventId, name: WORSHIP_CONFIG.eventName },
-  { id: CAMP_EVENT_ID, name: CAMP_EVENT_NAME },
-  { id: SEMINAIRE_EVENT_ID, name: SEMINAIRE_EVENT_NAME },
-  { id: CONFERENCE_EVENT_ID, name: CONFERENCE_EVENT_NAME },
-  { id: process.env.NEXT_PUBLIC_JDJ_EVENT_ID || "", name: JDJ_EVENT_NAME },
-].filter((option) => option.id);
+type Mode = "check-in" | "verify";
 
-type ScanOutcome =
-  | { kind: "ok" | "already"; data: CheckInResult }
-  | { kind: "error"; message: string };
+const MODES: { value: Mode; label: string }[] = [
+  { value: "check-in", label: "Scanner et valider" },
+  { value: "verify", label: "Vérifier seulement" },
+];
 
-function formatTime(value: string): string {
-  return new Date(value).toLocaleTimeString("fr-FR", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+interface HistoryEntry {
+  at: number;
+  check: TicketCheck;
+}
+
+/** Bip sonore : l'agent n'a pas toujours les yeux sur l'écran. */
+function beep(kind: "ok" | "warn" | "error") {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    const ctx = new AudioCtx();
+    const tones: [number, number][] =
+      kind === "ok"
+        ? [[880, 0.15]]
+        : kind === "warn"
+          ? [
+              [520, 0.15],
+              [520, 0.15],
+            ]
+          : [[200, 0.45]];
+    let t = ctx.currentTime;
+    for (const [freq, duration] of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = kind === "error" ? "square" : "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + duration);
+      t += duration + 0.08;
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 1500);
+  } catch {
+    // Pas de son disponible : la vibration et l'écran suffisent.
+  }
+  navigator.vibrate?.(
+    kind === "ok" ? 120 : kind === "warn" ? [80, 60, 80] : [250, 80, 250],
+  );
+}
+
+function signalFor(check: TicketCheck): "ok" | "warn" | "error" {
+  if (check.kind === "error") return "error";
+  return check.data.outcome === "already-checked-in" ? "warn" : "ok";
 }
 
 export function ScannerClient() {
   const { user, isChecking, logout } = useAdminAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = searchParams.get("event") || EVENT_OPTIONS[0]?.id || "";
+  const eventId = searchParams.get("event") || SCAN_EVENTS[0]?.id || "";
+  const wording = wordingFor(eventId);
 
+  const [mode, setMode] = useState<Mode>("check-in");
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
-  const [sessionCount, setSessionCount] = useState(0);
+  const [cameraAttempt, setCameraAttempt] = useState(0);
+  const [current, setCurrent] = useState<TicketCheck | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [confirming, setConfirming] = useState(false);
 
   const busyRef = useRef(false);
   const lastCodeRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const handleDecodedRef = useRef<(text: string) => void>(() => {});
+
+  const record = (check: TicketCheck) => {
+    setCurrent(check);
+    setHistory((h) => [{ at: Date.now(), check }, ...h].slice(0, HISTORY_SIZE));
+    beep(signalFor(check));
+  };
 
   handleDecodedRef.current = async (text: string) => {
     const now = Date.now();
@@ -79,18 +120,27 @@ export function ScannerClient() {
     lastCodeRef.current = { text, at: now };
 
     try {
-      const result = await attendanceService.scan(text, eventId);
-      setOutcome({ kind: result.alreadyCheckedIn ? "already" : "ok", data: result });
-      if (!result.alreadyCheckedIn) setSessionCount((c) => c + 1);
-      navigator.vibrate?.(result.alreadyCheckedIn ? [80, 60, 80] : 120);
+      const data =
+        mode === "verify"
+          ? await attendanceService.verify(text, eventId)
+          : await attendanceService.scan(text, eventId);
+      record({ kind: "result", data });
     } catch (error: any) {
-      setOutcome({
-        kind: "error",
-        message: error?.message || "QR code non reconnu.",
-      });
-      navigator.vibrate?.([200, 80, 200]);
+      record({ kind: "error", message: error?.message || "QR code non reconnu." });
     } finally {
       busyRef.current = false;
+    }
+  };
+
+  const confirmCheckIn = async (registrationId: string) => {
+    setConfirming(true);
+    try {
+      const data = await attendanceService.checkIn(registrationId, eventId);
+      record({ kind: "result", data });
+    } catch (error: any) {
+      record({ kind: "error", message: error?.message || "Validation impossible." });
+    } finally {
+      setConfirming(false);
     }
   };
 
@@ -100,6 +150,7 @@ export function ScannerClient() {
     if (!ready) return;
     let cancelled = false;
     let scanner: Html5Qrcode | null = null;
+    setCameraError(null);
 
     (async () => {
       const { Html5Qrcode } = await import("html5-qrcode");
@@ -115,9 +166,7 @@ export function ScannerClient() {
         if (cancelled) await scanner.stop().catch(() => {});
       } catch (error) {
         if (!cancelled) {
-          setCameraError(
-            error instanceof Error ? error.message : String(error),
-          );
+          setCameraError(error instanceof Error ? error.message : String(error));
         }
       }
     })();
@@ -128,145 +177,213 @@ export function ScannerClient() {
         scanner.stop().catch(() => {});
       }
     };
-  }, [ready]);
+  }, [ready, cameraAttempt]);
 
-  if (isChecking) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <LoadingState message="Vérification de la session..." />
-      </div>
-    );
-  }
+  const counts = history.reduce(
+    (acc, { check }) => {
+      if (check.kind === "error") acc.refused++;
+      else if (check.data.outcome === "already-checked-in") acc.already++;
+      else if (check.data.outcome === "checked-in") acc.validated++;
+      return acc;
+    },
+    { validated: 0, already: 0, refused: 0 },
+  );
 
   return (
-    <main className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-10">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              <ScanLine className="w-5 h-5 text-royal-600" />
-              Scanner les arrivées
-            </h1>
-            {user && <p className="text-xs text-gray-500">{user.email}</p>}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <AdminNav active="/admin/scanner" />
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={logout}
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Déconnexion
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-md mx-auto px-4 py-6 space-y-4">
-        {EVENT_OPTIONS.length === 0 ? (
-          <div className="form-section text-center py-6 text-sm text-amber-700 border border-amber-200 bg-amber-50">
-            Configuration requise : renseignez{" "}
-            <code className="font-mono text-xs">NEXT_PUBLIC_CAMP_EVENT_ID</code>{" "}
-            ou <code className="font-mono text-xs">NEXT_PUBLIC_SEMINAIRE_EVENT_ID</code>{" "}
-            ou <code className="font-mono text-xs">NEXT_PUBLIC_CONFERENCE_EVENT_ID</code>.
+    <AdminShell
+      section="/admin/scanner"
+      title={wording.scannerTitle}
+      subtitle={SCAN_EVENTS.find((e) => e.id === eventId)?.name}
+      icon={<ScanLine />}
+      user={user}
+      isChecking={isChecking}
+      onLogout={logout}
+      narrow
+    >
+      <div className="space-y-4">
+        {SCAN_EVENTS.length === 0 ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            Aucun événement configuré : renseignez{" "}
+            <code className="font-mono text-xs">NEXT_PUBLIC_WORSHIP_EVENT_ID</code>{" "}
+            (ou l&apos;identifiant d&apos;un autre événement).
           </div>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            {EVENT_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                onClick={() => {
-                  setOutcome(null);
-                  router.replace(`/admin/scanner?event=${option.id}`);
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-500">
+                Événement contrôlé
+              </span>
+              <select
+                value={eventId}
+                onChange={(e) => {
+                  setCurrent(null);
+                  router.replace(`/admin/scanner?event=${e.target.value}`);
                 }}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                  option.id === eventId
-                    ? "bg-royal-600 text-white border-royal-600"
-                    : "bg-white text-gray-700 border-gray-200 hover:border-royal-300"
-                }`}
+                className="h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-900 focus:border-royal-500 focus:outline-none focus:ring-2 focus:ring-royal-200"
               >
-                {option.name}
-              </button>
-            ))}
+                {SCAN_EVENTS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div>
+              <span className="mb-1 block text-xs font-medium text-gray-500">Mode</span>
+              <div className="grid h-10 grid-cols-2 rounded-lg border border-gray-300 bg-gray-100 p-0.5 text-sm font-medium">
+                {MODES.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => {
+                      setMode(value);
+                      setCurrent(null);
+                    }}
+                    className={cn(
+                      "truncate rounded-md px-2 transition-colors",
+                      mode === value
+                        ? "bg-white text-gray-900 shadow-sm"
+                        : "text-gray-500 hover:text-gray-800",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
-        <div className="overflow-hidden rounded-2xl bg-black">
+        <p className="text-xs text-gray-500">
+          {mode === "check-in"
+            ? `Chaque billet valide scanné est enregistré comme « ${wording.done.toLowerCase()} ». Un second scan du même billet est signalé en orange.`
+            : "Le scan affiche l'état du billet (valide, déjà scanné, invalide) sans rien enregistrer."}
+        </p>
+
+        <div className="relative overflow-hidden rounded-2xl bg-gray-950 shadow-card">
           <div id={READER_ELEMENT_ID} className="w-full" />
+          {cameraError && (
+            <div className="flex flex-col items-center gap-3 px-6 py-10 text-center text-sm text-gray-200">
+              <CameraOff className="h-8 w-8 text-gray-400" />
+              <p>
+                Impossible d&apos;accéder à la caméra. Autorisez la caméra pour ce
+                site (la page doit être ouverte en HTTPS).
+              </p>
+              <p className="text-xs text-gray-500">{cameraError}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCameraAttempt((n) => n + 1)}
+              >
+                Réessayer
+              </Button>
+            </div>
+          )}
         </div>
 
-        {cameraError && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            <CameraOff className="w-4 h-4 mt-0.5 shrink-0" />
-            <span>
-              Impossible d&apos;accéder à la caméra. Autorisez la caméra pour
-              ce site (la page doit être ouverte en HTTPS).
-              <span className="block text-xs text-red-500 mt-1">
-                {cameraError}
-              </span>
-            </span>
+        {current ? (
+          <TicketResultCard
+            check={current}
+            action={
+              current.kind === "result" && (
+                <Button
+                  variant="royal"
+                  size="lg"
+                  className="w-full"
+                  loading={confirming}
+                  onClick={() => confirmCheckIn(current.data.registration.id)}
+                >
+                  <CheckCircle2 className="h-5 w-5" />
+                  {wording.action}
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-5 py-8 text-center">
+            <ShieldCheck className="mx-auto h-8 w-8 text-gray-300" />
+            <p className="mt-2 text-sm font-medium text-gray-700">
+              En attente d&apos;un billet
+            </p>
+            <p className="text-xs text-gray-500">
+              Présentez le QR code devant la caméra : le verdict s&apos;affiche ici.
+            </p>
           </div>
         )}
 
-        {outcome && <OutcomeCard outcome={outcome} />}
+        <div className="grid grid-cols-3 gap-3">
+          <Counter label="Validés" value={counts.validated} tone="text-green-700" />
+          <Counter label="Déjà scannés" value={counts.already} tone="text-amber-600" />
+          <Counter label="Refusés" value={counts.refused} tone="text-red-600" />
+        </div>
 
-        <p className="text-center text-xs text-gray-500">
-          {sessionCount} arrivée{sessionCount > 1 ? "s" : ""} enregistrée
-          {sessionCount > 1 ? "s" : ""} depuis l&apos;ouverture du scanner.
-        </p>
+        {history.length > 0 && (
+          <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
+            <p className="border-b border-gray-100 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Derniers scans sur cet appareil
+            </p>
+            <ul className="divide-y divide-gray-100">
+              {history.map(({ at, check }) => (
+                <HistoryRow key={at} at={at} check={check} />
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
-    </main>
+    </AdminShell>
   );
 }
 
-function OutcomeCard({ outcome }: { outcome: ScanOutcome }) {
-  if (outcome.kind === "error") {
-    return (
-      <div className="rounded-2xl border-2 border-red-300 bg-red-50 p-5 text-center">
-        <XCircle className="w-10 h-10 mx-auto text-red-500" />
-        <p className="mt-2 text-lg font-bold text-red-800">Accès refusé</p>
-        <p className="mt-1 text-sm text-red-700">{outcome.message}</p>
-      </div>
-    );
-  }
-
-  const { data } = outcome;
-  const ok = outcome.kind === "ok";
-  const fullName = `${data.participant.firstName ?? ""} ${data.participant.lastName ?? ""}`.trim();
-  const subtitle = [
-    data.participant.title,
-    data.participant.profession,
-    data.participant.company,
-    data.participant.church,
-    data.participant.city,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
+function Counter({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone: string;
+}) {
   return (
-    <div
-      className={`rounded-2xl border-2 p-5 text-center ${
-        ok ? "border-green-300 bg-green-50" : "border-amber-300 bg-amber-50"
-      }`}
-    >
-      {ok ? (
-        <CheckCircle2 className="w-10 h-10 mx-auto text-green-600" />
-      ) : (
-        <AlertTriangle className="w-10 h-10 mx-auto text-amber-500" />
-      )}
-      <p
-        className={`mt-2 text-lg font-bold ${ok ? "text-green-800" : "text-amber-800"}`}
-      >
-        {ok ? "Bienvenue !" : `Déjà pointé à ${formatTime(data.checkedInAt)}`}
-      </p>
-      <p className="mt-1 text-xl font-semibold text-gray-900">{fullName}</p>
-      {subtitle && <p className="text-sm text-gray-600">{subtitle}</p>}
-      <p className="mt-2 text-xs font-mono text-gray-500">
-        {data.registration.registrationNumber}
+    <div className="rounded-xl border border-gray-200 bg-white px-3 py-3 text-center">
+      <p className={cn("text-2xl font-bold tabular-nums", tone)}>{value}</p>
+      <p className="text-[11px] font-medium uppercase tracking-wide text-gray-500">
+        {label}
       </p>
     </div>
+  );
+}
+
+function HistoryRow({ at, check }: { at: number; check: TicketCheck }) {
+  const time = formatClock(new Date(at).toISOString());
+  if (check.kind === "error") {
+    return (
+      <li className="flex items-center gap-3 px-4 py-2.5 text-sm">
+        <XCircle className="h-4 w-4 shrink-0 text-red-500" />
+        <span className="min-w-0 flex-1 truncate text-gray-700">{check.message}</span>
+        <span className="text-xs tabular-nums text-gray-400">{time}</span>
+      </li>
+    );
+  }
+  const { data } = check;
+  const name = `${data.participant.firstName ?? ""} ${data.participant.lastName ?? ""}`.trim();
+  const icon =
+    data.outcome === "already-checked-in" ? (
+      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+    ) : data.outcome === "checked-in" ? (
+      <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+    ) : (
+      <ShieldCheck className="h-4 w-4 shrink-0 text-navy-600" />
+    );
+  return (
+    <li className="flex items-center gap-3 px-4 py-2.5 text-sm">
+      {icon}
+      <span className="min-w-0 flex-1 truncate">
+        <span className="font-medium text-gray-900">{name || "Participant"}</span>{" "}
+        <span className="font-mono text-xs text-gray-400">
+          {data.registration.registrationNumber}
+        </span>
+      </span>
+      <span className="text-xs tabular-nums text-gray-400">{time}</span>
+    </li>
   );
 }

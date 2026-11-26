@@ -10,7 +10,6 @@ import {
   Download,
   FileSpreadsheet,
   IdCard,
-  LogOut,
   Mail,
   Phone,
   ScanLine,
@@ -34,7 +33,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { ErrorState } from "@/components/shared/ErrorState";
-import { AdminNav, type AdminSection } from "@/components/shared/AdminNav";
+import { AdminShell, type AdminSection } from "@/components/shared/AdminNav";
 import { StatChips } from "@/features/admin/components/StatChips";
 import { useAdminAuth } from "@/hooks/useAdminAuth";
 import { registrationService } from "@/services/registration.service";
@@ -54,7 +53,7 @@ type PresenceFilter = "" | "checked-in" | "confirmed";
 export interface StatFilterConfig {
   title: string;
   icon: ReactNode;
-  statsKey: keyof Omit<RegistrationStats, "total">;
+  statsKey: keyof Omit<RegistrationStats, "total" | "totalAmount">;
   filterKey: keyof RegistrationListParams;
   formatLabel?: (value: string) => string;
 }
@@ -105,7 +104,8 @@ export function formatSessionDate(date: string): string {
   });
 }
 
-function formatTime(value: string): string {
+function formatTime(value?: string): string {
+  if (!value) return "";
   return new Date(value).toLocaleTimeString("fr-FR", {
     hour: "2-digit",
     minute: "2-digit",
@@ -248,47 +248,25 @@ export function EventRegistrationsDashboard({
     }
   };
 
-  if (isChecking) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <LoadingState message="Vérification de la session..." />
-      </div>
-    );
-  }
-
   return (
-    <main className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-10">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              {icon}
-              {title}
-            </h1>
-            {user && <p className="text-xs text-gray-500">{user.email}</p>}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <AdminNav active={section} />
-            <Button asChild variant="royal" size="sm" className="gap-1.5">
-              <Link href={`/admin/scanner?event=${eventId}`}>
-                <ScanLine className="w-3.5 h-3.5" />
-                Scanner les arrivées
-              </Link>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={logout}
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Déconnexion
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-4 py-6 space-y-3">
+    <AdminShell
+      section={section}
+      title={title}
+      subtitle={user?.email}
+      icon={icon}
+      user={user}
+      isChecking={isChecking}
+      onLogout={logout}
+      actions={
+        <Button asChild variant="royal" size="sm" className="gap-1.5">
+          <Link href={`/admin/scanner?event=${eventId}`}>
+            <ScanLine className="w-3.5 h-3.5" />
+            Scanner les arrivées
+          </Link>
+        </Button>
+      }
+    >
+      <div className="space-y-3">
         {hasEventId && perSession && (
           <p className="text-sm text-gray-600 flex items-center gap-1.5">
             <CalendarDays className="w-4 h-4 text-royal-600" />
@@ -495,7 +473,7 @@ export function EventRegistrationsDashboard({
           render={renderProfile}
         />
       )}
-    </main>
+    </AdminShell>
   );
 }
 

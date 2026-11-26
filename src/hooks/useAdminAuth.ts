@@ -12,7 +12,9 @@ export function useAdminAuth() {
 
   useEffect(() => {
     if (!authService.isAuthenticated()) {
-      router.replace("/admin/login");
+      // Revenir sur la page demandée (ex. billet ouvert depuis l'appareil photo).
+      const next = `${window.location.pathname}${window.location.search}`;
+      router.replace(`/admin/login?next=${encodeURIComponent(next)}`);
       return;
     }
     setUser(authService.getCurrentUser());

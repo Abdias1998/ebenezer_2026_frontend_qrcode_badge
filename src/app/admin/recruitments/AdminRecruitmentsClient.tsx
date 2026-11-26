@@ -6,7 +6,6 @@ import { motion } from "framer-motion";
 import {
   ChevronDown,
   ChevronUp,
-  LogOut,
   Mail,
   MapPin,
   Phone,
@@ -34,7 +33,7 @@ import {
 import { LoadingState } from "@/components/shared/LoadingState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { useAdminAuth } from "@/hooks/useAdminAuth";
-import { AdminNav } from "@/components/shared/AdminNav";
+import { AdminShell } from "@/components/shared/AdminNav";
 import { recruitmentService } from "@/services/recruitment.service";
 import { formatDate } from "@/lib/utils";
 import type { Recruitment, RecruitmentStatus } from "@/types/recruitment.types";
@@ -83,36 +82,17 @@ export function AdminRecruitmentsClient() {
     onError: () => toast.error("Impossible de supprimer cette candidature."),
   });
 
-  if (isChecking) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <LoadingState message="Vérification de la session..." />
-      </div>
-    );
-  }
-
   return (
-    <main className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-10">
-        <div className="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              <Users className="w-5 h-5 text-royal-600" />
-              Recrutements
-            </h1>
-            {user && <p className="text-xs text-gray-500">{user.email}</p>}
-          </div>
-          <div className="flex items-center gap-2">
-            <AdminNav active="/admin/recruitments" />
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={logout}>
-              <LogOut className="w-3.5 h-3.5" />
-              Déconnexion
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-4 py-6 space-y-3">
+    <AdminShell
+      section="/admin/recruitments"
+      title="Recrutements"
+      subtitle={user?.email}
+      icon={<Users />}
+      user={user}
+      isChecking={isChecking}
+      onLogout={logout}
+    >
+      <div className="space-y-3">
         {isLoading && <LoadingState message="Chargement des candidatures..." />}
 
         {isError && (
@@ -171,7 +151,7 @@ export function AdminRecruitmentsClient() {
         onStatusChange={(id, status) => statusMutation.mutate({ id, status })}
         onRemove={(id) => removeMutation.mutate(id)}
       />
-    </main>
+    </AdminShell>
   );
 }
 
