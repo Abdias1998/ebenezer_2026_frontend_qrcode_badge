@@ -141,22 +141,27 @@ export function LeadersForm({ eventId }: Props) {
           id="cdl-title"
           label="Titre"
           required
-          hint="Choisissez dans la liste ou saisissez votre titre."
           error={errors.title?.message}
         >
-          <Input
-            id="cdl-title"
-            list="cdl-title-options"
-            {...register("title")}
-            placeholder="Ex : Pasteur"
-            error={!!errors.title}
-            autoComplete="off"
-          />
-          <datalist id="cdl-title-options">
-            {LEADER_TITLES.map((title) => (
-              <option key={title} value={title} />
-            ))}
-          </datalist>
+          <Select
+            value={watch("title")}
+            onValueChange={(v) =>
+              setValue("title", v as LeadersSchemaType["title"], {
+                shouldValidate: true,
+              })
+            }
+          >
+            <SelectTrigger id="cdl-title" error={!!errors.title}>
+              <SelectValue placeholder="Sélectionnez votre titre" />
+            </SelectTrigger>
+            <SelectContent>
+              {LEADER_TITLES.map((title) => (
+                <SelectItem key={title} value={title}>
+                  {title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </FormField>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

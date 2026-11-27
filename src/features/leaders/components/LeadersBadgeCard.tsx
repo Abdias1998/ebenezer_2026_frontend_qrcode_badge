@@ -18,6 +18,7 @@ import {
   LEADERS_SPEAKER,
   LEADERS_THEME,
   LEADERS_VENUE,
+  LEADER_TITLE_OTHER,
 } from "@/features/leaders/constants";
 import type { RegistrationResponse } from "@/types/registration.types";
 
@@ -50,7 +51,7 @@ export function LeadersBadgeCard({ result, onNewRegistration }: Props) {
       {
         firstName: p.firstName,
         lastName: p.lastName,
-        title: p.title,
+        title: p.title === LEADER_TITLE_OTHER ? undefined : p.title,
         city: p.city,
         country: p.country,
         registrationNumber: result.registrationNumber,

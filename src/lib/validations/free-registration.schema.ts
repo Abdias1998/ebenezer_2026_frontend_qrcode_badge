@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MINISTRY_TITLES } from "@/features/seminaire/constants";
 import { BUSINESS_SECTORS } from "@/features/conference/constants";
+import { LEADER_TITLES } from "@/features/leaders/constants";
 
 const isValidPhone = (val: string) => {
   const digits = val.replace(/\D/g, "");
@@ -97,11 +98,9 @@ export const leadersRegistrationSchema = z.object({
   lastName: name("nom"),
   firstName: name("prénom"),
   phone,
-  title: z
-    .string()
-    .trim()
-    .min(2, "Veuillez indiquer votre titre")
-    .max(40, "Titre trop long"),
+  title: z.enum(LEADER_TITLES, {
+    required_error: "Veuillez indiquer votre titre",
+  }),
   country: z.string().min(1, "Veuillez sélectionner votre pays"),
   city: z.string().trim().min(2, "Veuillez indiquer votre ville"),
 });

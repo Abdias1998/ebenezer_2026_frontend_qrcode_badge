@@ -17,24 +17,14 @@ export const LEADERS_CONTACT = {
   whatsappUrl: "https://wa.me/2290150505011",
 };
 
-/** Suggestions du champ « Titre » (saisie libre possible). */
+/** Choix du champ « Titre ». */
 export const LEADER_TITLES = [
-  "Pasteur",
-  "Pasteur principal",
-  "Apôtre",
-  "Évêque",
-  "Prophète",
-  "Évangéliste",
-  "Docteur / Enseignant",
-  "Révérend",
-  "Ancien",
-  "Diacre",
-  "Diaconesse",
-  "Berger",
-  "Responsable de département",
-  "Leader de jeunesse",
-  "Conducteur de louange",
-  "Intercesseur",
-  "Frère",
-  "Sœur",
+  "Leader d'église",
+  "Leader politique",
+  "Leader chef d'entreprise",
+  "Leader d'opinion",
+  "Autres",
 ] as const;
+
+/** Titre sans valeur sur le badge : non imprimé. */
+export const LEADER_TITLE_OTHER = "Autres";
