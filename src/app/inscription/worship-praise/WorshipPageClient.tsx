@@ -26,8 +26,9 @@ export function WorshipPageClient() {
           </h1>
           <p className="mt-4 max-w-xl mx-auto text-sm sm:text-base text-royal-100/90 leading-relaxed">
             Une nuit d'adoration, de louange et de réveil, de 20h à l'aube.
-            Réserve ta place dès maintenant et choisis ton lieu de prise en
-            charge.
+            {WORSHIP_CONFIG.closed
+              ? " Les inscriptions sont désormais fermées."
+              : " Réserve ta place dès maintenant et choisis ton lieu de prise en charge."}
           </p>
           <p className="mt-3 max-w-xl mx-auto text-xs sm:text-sm text-royal-100/80">
             Avec {WORSHIP_GUESTS.join(", ")} et de nombreux chantres invités.

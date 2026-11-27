@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Lock,
   PartyPopper,
   Phone,
   XCircle,
@@ -453,6 +454,32 @@ export function JeunesForm({ eventId, eventName, config = JDJ_CONFIG }: Props) {
 
           <p className="mt-6 text-xs text-gray-500">
             Présentez votre QR code à l'entrée et au point de prise en charge.
+          </p>
+        </div>
+      </motion.div>
+    );
+  }
+
+  // Inscriptions fermées : plus de nouveau paiement. On garde seulement la
+  // reprise d'un paiement déjà lancé, pour que le payeur récupère son billet.
+  if (config.closed && !savedPending) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4 }}
+        className="mx-auto max-w-xl"
+      >
+        <div className="form-section text-center">
+          <div className="w-16 h-16 mx-auto rounded-full bg-royal-50 flex items-center justify-center">
+            <Lock className="w-8 h-8 text-royal-600" />
+          </div>
+          <h2 className="mt-4 text-2xl font-bold text-gray-900">
+            Inscriptions fermées
+          </h2>
+          <p className="mt-2 text-sm text-gray-600">
+            Les inscriptions{eventName ? ` pour ${eventName}` : ""} sont
+            désormais closes. Merci pour votre intérêt !
           </p>
         </div>
       </motion.div>

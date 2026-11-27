@@ -12,6 +12,7 @@ export const WORSHIP_CONFIG: PaidEventConfig = {
   withTshirt: false,
   envVarName: "NEXT_PUBLIC_WORSHIP_EVENT_ID",
   pdfFileName: "inscrits-worship-praise-lome.pdf",
+  closed: true,
 };
 
 export const WORSHIP_GUESTS = [

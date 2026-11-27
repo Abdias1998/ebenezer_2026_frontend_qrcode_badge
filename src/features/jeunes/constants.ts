@@ -31,6 +31,11 @@ export interface PaidEventConfig {
   envVarName: string;
   /** Nom du fichier PDF exporté depuis l'admin. */
   pdfFileName: string;
+  /**
+   * Inscriptions fermées : le formulaire (et donc le paiement) n'est plus
+   * proposé. Un paiement déjà lancé peut toujours être finalisé.
+   */
+  closed?: boolean;
 }
 
 export const JDJ_CONFIG: PaidEventConfig = {
