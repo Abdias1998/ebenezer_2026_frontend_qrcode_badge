@@ -31,11 +31,13 @@ const W = 900;
 const H = 1400;
 const SCALE = 2;
 
-const NAVY = "#0b2a6b";
-const GOLD = "#d4ad4f";
-const GOLD_LIGHT = "#e8c977";
+// Couleurs de l'affiche : ciel orange, rouge braise, brun foncé, titres crème.
+const CREAM = "#fbefd5";
+const GOLD = "#f8b43c";
+const GOLD_LIGHT = "#fcd27d";
+const RED = "#d7261e";
 const WHITE = "#ffffff";
-const MUTED = "#b9c6e4";
+const MUTED = "#f3cfb4";
 const FONT = "system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -126,28 +128,44 @@ export async function renderLeadersBadge(
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "center";
 
-  // Fond
-  ctx.fillStyle = NAVY;
+  // Fond : dégradé de l'affiche (orange en haut, brun foncé en bas)
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#e8721c");
+  bg.addColorStop(0.28, "#b8321a");
+  bg.addColorStop(0.6, "#6e1712");
+  bg.addColorStop(1, "#2a0705");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // Halo lumineux en haut, comme le soleil de l'affiche
+  const glow = ctx.createRadialGradient(W * 0.7, 60, 10, W * 0.7, 60, 520);
+  glow.addColorStop(0, "rgba(255,214,120,0.55)");
+  glow.addColorStop(1, "rgba(255,214,120,0)");
+  ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
   // En-tête
-  ctx.fillStyle = GOLD;
-  ctx.font = `500 22px ${FONT}`;
+  ctx.fillStyle = CREAM;
+  ctx.font = `600 22px ${FONT}`;
   spacedText(ctx, event.organizer.toUpperCase(), W / 2, 100, 5);
 
-  ctx.font = `400 60px ${FONT}`;
-  ctx.fillText(event.name, W / 2, 180);
+  ctx.font = `800 64px ${FONT}`;
+  ctx.fillText(event.name, W / 2, 182);
 
-  ctx.font = `500 22px ${FONT}`;
-  spacedText(ctx, event.headerDate.toUpperCase(), W / 2, 238, 7);
+  ctx.font = `600 22px ${FONT}`;
+  spacedText(ctx, event.headerDate.toUpperCase(), W / 2, 236, 7);
 
-  ctx.fillStyle = MUTED;
-  ctx.font = `italic 400 24px ${FONT}`;
-  ctx.fillText(`« ${event.theme} »`, W / 2, 288);
+  // Thème dans un bandeau rouge, comme sur l'affiche
+  ctx.font = `800 24px ${FONT}`;
+  const themeText = event.theme.toUpperCase();
+  const bandW = Math.min(W - 80, ctx.measureText(themeText).width + 70);
+  ctx.fillStyle = RED;
+  ctx.fillRect((W - bandW) / 2, 258, bandW, 50);
+  ctx.fillStyle = WHITE;
+  ctx.fillText(themeText, W / 2, 292);
 
   // Participant
   ctx.fillStyle = GOLD_LIGHT;
-  ctx.font = `500 22px ${FONT}`;
+  ctx.font = `600 22px ${FONT}`;
   spacedText(ctx, "PARTICIPANT", W / 2, 370, 7);
 
   const fullName = `${data.lastName} ${data.firstName}`.trim().toUpperCase();
@@ -155,7 +173,7 @@ export async function renderLeadersBadge(
 
   if (data.title) {
     y += 70;
-    ctx.fillStyle = WHITE;
+    ctx.fillStyle = CREAM;
     ctx.font = `400 34px ${FONT}`;
     ctx.fillText(data.title, W / 2, y);
   }
@@ -185,7 +203,7 @@ export async function renderLeadersBadge(
 
   // Pied : lieu et horaire
   const footerY = Math.max(qrY + qrBox + 110, 1140);
-  ctx.strokeStyle = "rgba(255,255,255,0.3)";
+  ctx.strokeStyle = "rgba(251,239,213,0.35)";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(0, footerY);
