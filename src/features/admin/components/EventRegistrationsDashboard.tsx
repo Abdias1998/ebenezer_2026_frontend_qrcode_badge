@@ -15,6 +15,7 @@ import {
   ScanLine,
   Search,
   Ticket,
+  Trash2,
   UserCheck,
   UserX,
   Users,
@@ -139,6 +140,7 @@ export function EventRegistrationsDashboard({
   const [profile, setProfile] = useState<AdminRegistration | null>(null);
   const [exporting, setExporting] = useState(false);
   const [session, setSession] = useState("");
+  const [toDelete, setToDelete] = useState<AdminRegistration | null>(null);
 
   const hasEventId = eventId.length > 0;
   const enabled = !isChecking && !!user && hasEventId;
@@ -189,6 +191,20 @@ export function EventRegistrationsDashboard({
     },
     onError: (error: any) =>
       toast.error(error?.message || "Impossible de pointer cette personne."),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (registration: AdminRegistration) =>
+      registrationService.remove(registration.id || registration._id),
+    onSuccess: (_, registration) => {
+      const name = `${registration.participant?.firstName ?? ""} ${registration.participant?.lastName ?? ""}`.trim();
+      toast.success(`${name || registration.registrationNumber} a été supprimé(e).`);
+      setToDelete(null);
+      queryClient.invalidateQueries({ queryKey: ["event-registrations"] });
+      queryClient.invalidateQueries({ queryKey: ["event-registrations-stats"] });
+    },
+    onError: (error: any) =>
+      toast.error(error?.message || "Impossible de supprimer cette inscription."),
   });
 
   const total = stats?.total ?? 0;
@@ -437,6 +453,7 @@ export function EventRegistrationsDashboard({
               checkInMutation.isPending &&
               checkInMutation.variables === registration.id
             }
+            onDelete={() => setToDelete(registration)}
           />
         ))}
 
@@ -466,6 +483,12 @@ export function EventRegistrationsDashboard({
       </div>
 
       <QrDialog registration={selected} onClose={() => setSelected(null)} />
+      <DeleteDialog
+        registration={toDelete}
+        deleting={deleteMutation.isPending}
+        onConfirm={() => toDelete && deleteMutation.mutate(toDelete)}
+        onClose={() => !deleteMutation.isPending && setToDelete(null)}
+      />
       {renderProfile && (
         <ProfileDialog
           registration={profile}
@@ -526,6 +549,7 @@ function RegistrationRow({
   canCheckIn,
   onCheckIn,
   checkingIn,
+  onDelete,
 }: {
   registration: AdminRegistration;
   details: ReactNode;
@@ -537,6 +561,7 @@ function RegistrationRow({
   canCheckIn: boolean;
   onCheckIn: () => void;
   checkingIn: boolean;
+  onDelete: () => void;
 }) {
   const fullName = `${registration.participant?.firstName ?? ""} ${
     registration.participant?.lastName ?? ""
@@ -639,6 +664,15 @@ function RegistrationRow({
                 Marquer présent
               </Button>
             )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1.5 text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
+              onClick={onDelete}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Supprimer
+            </Button>
           </div>
         </div>
 
@@ -746,6 +780,58 @@ function ProfileDialog({
           </DialogDescription>
         </DialogHeader>
         {render(registration)}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteDialog({
+  registration,
+  deleting,
+  onConfirm,
+  onClose,
+}: {
+  registration: AdminRegistration | null;
+  deleting: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  if (!registration) return null;
+
+  const fullName = `${registration.participant?.firstName ?? ""} ${
+    registration.participant?.lastName ?? ""
+  }`.trim();
+
+  return (
+    <Dialog open={!!registration} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-red-700">
+            <Trash2 className="w-5 h-5" />
+            Supprimer cette inscription ?
+          </DialogTitle>
+          <DialogDescription>
+            <strong className="text-gray-900">{fullName || "Participant"}</strong>{" "}
+            <span className="font-mono">({registration.registrationNumber})</span>{" "}
+            sera retiré(e) de la liste et son QR code ne sera plus valide à
+            l&apos;entrée. Cette action est définitive.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" size="sm" onClick={onClose} disabled={deleting}>
+            Annuler
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            className="gap-1.5"
+            loading={deleting}
+            onClick={onConfirm}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Supprimer
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -104,6 +104,11 @@ export const registrationService = {
     return response.data.data;
   },
 
+  /** Supprime définitivement une inscription (et ses pointages). */
+  async remove(id: string): Promise<void> {
+    await apiClient.delete(`/registrations/${id}`);
+  },
+
   async getRegistration(id: string): Promise<RegistrationResponse> {
     const response = await apiClient.get<{ data: RegistrationResponse }>(
       `/registrations/${id}`,
