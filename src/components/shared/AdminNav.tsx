@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import {
   Briefcase,
+  Crown,
   Flame,
   LogOut,
   Menu,
@@ -30,6 +31,7 @@ export type AdminSection =
   | "/admin/camp"
   | "/admin/seminaire"
   | "/admin/conference"
+  | "/admin/leaders"
   | "/admin/suggestions"
   | "/admin/recruitments";
 
@@ -48,6 +50,7 @@ const ADMIN_GROUPS: { title: string; links: AdminLink[] }[] = [
   {
     title: "Événements gratuits",
     links: [
+      { href: "/admin/leaders", label: "Conférence des Leaders", icon: Crown },
       { href: "/admin/camp", label: "Camp", icon: MoonStar },
       { href: "/admin/seminaire", label: "Séminaire", icon: Users },
       { href: "/admin/conference", label: "Conférence Pro", icon: Briefcase },

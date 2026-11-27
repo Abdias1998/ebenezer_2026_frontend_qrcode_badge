@@ -9,6 +9,10 @@ import {
 } from "@/features/conference/constants";
 import { JDJ_CONFIG, JDJ_EVENT_NAME } from "@/features/jeunes/constants";
 import { WORSHIP_CONFIG } from "@/features/worship/constants";
+import {
+  LEADERS_EVENT_ID,
+  LEADERS_EVENT_NAME,
+} from "@/features/leaders/constants";
 
 /** Vocabulaire affiché au contrôle des billets (embarquement bus, entrée...). */
 export interface CheckInWording {
@@ -47,6 +51,7 @@ export interface ScanEventOption {
 }
 
 export const SCAN_EVENTS: ScanEventOption[] = [
+  { id: LEADERS_EVENT_ID, name: LEADERS_EVENT_NAME, wording: ENTRY_WORDING },
   { id: WORSHIP_CONFIG.eventId, name: WORSHIP_CONFIG.eventName, wording: BUS_WORDING },
   { id: JDJ_CONFIG.eventId, name: JDJ_EVENT_NAME, wording: BUS_WORDING },
   { id: CAMP_EVENT_ID, name: CAMP_EVENT_NAME, wording: ENTRY_WORDING },

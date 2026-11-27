@@ -92,3 +92,18 @@ export const conferenceRegistrationSchema = z.object({
 });
 
 export type ConferenceSchemaType = z.infer<typeof conferenceRegistrationSchema>;
+
+export const leadersRegistrationSchema = z.object({
+  lastName: name("nom"),
+  firstName: name("prénom"),
+  phone,
+  title: z
+    .string()
+    .trim()
+    .min(2, "Veuillez indiquer votre titre")
+    .max(40, "Titre trop long"),
+  country: z.string().min(1, "Veuillez sélectionner votre pays"),
+  city: z.string().trim().min(2, "Veuillez indiquer votre ville"),
+});
+
+export type LeadersSchemaType = z.infer<typeof leadersRegistrationSchema>;
