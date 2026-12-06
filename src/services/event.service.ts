@@ -16,6 +16,19 @@ export const eventService = {
     return response.data.data;
   },
 
+  /** Public : les inscriptions sont-elles ouvertes sur le site ? */
+  async getRegistrationState(id: string): Promise<{ registrationOpen: boolean }> {
+    const response = await apiClient.get<{ data: { registrationOpen: boolean } }>(
+      `/events/${id}/registration`,
+    );
+    return response.data.data;
+  },
+
+  /** Admin : ouvre ou ferme les inscriptions du site public. */
+  async setRegistrationOpen(id: string, registrationOpen: boolean): Promise<void> {
+    await apiClient.patch(`/events/${id}`, { registrationOpen });
+  },
+
   async getEventStats(id: string): Promise<{
     totalSlots: number;
     registeredCount: number;

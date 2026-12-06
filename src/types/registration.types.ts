@@ -166,6 +166,8 @@ export interface AdminRegistration {
   paymentPhone?: string;
   paymentAmount?: number;
   checkedInAt?: string;
+  /** SMS de remerciement envoyé depuis le tableau de bord. */
+  thankedAt?: string;
   qrCode: string;
   participant?: {
     _id: string;
@@ -250,6 +252,8 @@ export interface RegistrationListParams {
   presentOn?: string;
   /** Séance (AAAA-MM-JJ) : inscrits non pointés ce jour-là. */
   absentOn?: string;
+  /** SMS de remerciement déjà envoyé (true) ou pas encore (false). */
+  thanked?: boolean;
   search?: string;
 }
 

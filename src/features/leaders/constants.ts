@@ -10,6 +10,10 @@ export const LEADERS_TIME_LABEL = "09h00";
 export const LEADERS_VENUE = "Salle Bleue du Palais des Congrès";
 export const LEADERS_CITY = "Cotonou";
 
+/** Message par défaut du SMS de remerciement ({prenom} = prénom de l'invité). */
+export const LEADERS_THANK_YOU_SMS =
+  "Bonjour {prenom}, merci d'avoir participe a la Conference des Leaders. Que l'onction recue impacte les nations a travers vous ! Centre La Grace Parle";
+
 export const LEADERS_POSTER_URL = "/leaders/affiche.png";
 
 export const LEADERS_CONTACT = {

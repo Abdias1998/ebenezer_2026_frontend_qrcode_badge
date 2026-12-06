@@ -36,6 +36,13 @@ import { LoadingState } from "@/components/shared/LoadingState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { AdminShell, type AdminSection } from "@/components/shared/AdminNav";
 import { StatChips } from "@/features/admin/components/StatChips";
+import {
+  RegistrationToggle,
+  ThankYouSmsButton,
+  ThankYouSmsPanel,
+  useThankYouTemplate,
+  type ThankedFilter,
+} from "@/features/admin/components/ThankYouSms";
 import { useAdminAuth } from "@/hooks/useAdminAuth";
 import { registrationService } from "@/services/registration.service";
 import { attendanceService } from "@/services/attendance.service";
@@ -85,6 +92,10 @@ interface Props {
    * absents sont comptés pour la séance choisie (par défaut, aujourd'hui).
    */
   perSession?: boolean;
+  /** Bouton pour ouvrir / fermer les inscriptions sur le site public. */
+  registrationControl?: boolean;
+  /** SMS de remerciement un par un (message par défaut, avec {prenom}). */
+  thankYouSms?: { defaultMessage: string };
 }
 
 const EXPORT_PAGE_SIZE = 100;
@@ -130,6 +141,8 @@ export function EventRegistrationsDashboard({
   exportFileName = "inscrits",
   renderProfile,
   perSession = false,
+  registrationControl = false,
+  thankYouSms,
 }: Props) {
   const { user, isChecking, logout } = useAdminAuth();
   const queryClient = useQueryClient();
@@ -141,6 +154,11 @@ export function EventRegistrationsDashboard({
   const [exporting, setExporting] = useState(false);
   const [session, setSession] = useState("");
   const [toDelete, setToDelete] = useState<AdminRegistration | null>(null);
+  const [thankedFilter, setThankedFilter] = useState<ThankedFilter>("");
+  const [smsTemplate, setSmsTemplate] = useThankYouTemplate(
+    eventId,
+    thankYouSms?.defaultMessage ?? "",
+  );
 
   const hasEventId = eventId.length > 0;
   const enabled = !isChecking && !!user && hasEventId;
@@ -148,17 +166,22 @@ export function EventRegistrationsDashboard({
   /** Séance de référence pour les présences (mode multi-séances). */
   const sessionDate = session || today;
 
+  const thanked =
+    thankedFilter === "done" ? true : thankedFilter === "todo" ? false : undefined;
+
   const appliedFilters: RegistrationListParams = perSession
     ? {
         ...filters,
         eventId,
         presentOn: presence === "checked-in" ? sessionDate : undefined,
         absentOn: presence === "confirmed" ? sessionDate : undefined,
+        thanked,
       }
     : {
         ...filters,
         eventId,
         status: presence || undefined,
+        thanked,
       };
 
   const { data, isLoading, isError, refetch } = useQuery({
@@ -174,6 +197,25 @@ export function EventRegistrationsDashboard({
     queryFn: () => registrationService.stats({ eventId }),
     enabled,
     refetchInterval: REFRESH_INTERVAL_MS,
+  });
+
+  const { data: thankedCount = 0 } = useQuery({
+    queryKey: ["event-registrations-thanked", eventId],
+    queryFn: async () =>
+      (await registrationService.list({ eventId, thanked: true, limit: 1 })).meta.total,
+    enabled: enabled && !!thankYouSms,
+    refetchInterval: REFRESH_INTERVAL_MS,
+  });
+
+  const thankedMutation = useMutation({
+    mutationFn: ({ id, value }: { id: string; value: boolean }) =>
+      registrationService.setThanked(id, value),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["event-registrations"] });
+      queryClient.invalidateQueries({ queryKey: ["event-registrations-thanked"] });
+    },
+    onError: (error: any) =>
+      toast.error(error?.message || "Impossible d'enregistrer le remerciement."),
   });
 
   const checkInMutation = useMutation({
@@ -233,7 +275,10 @@ export function EventRegistrationsDashboard({
   };
 
   const hasActiveFilters =
-    !!presence || !!session || Object.values(filters).some((v) => !!v);
+    !!presence ||
+    !!session ||
+    !!thankedFilter ||
+    Object.values(filters).some((v) => !!v);
 
   /** Exporte toute la liste (avec les filtres en cours), page par page. */
   const exportList = async () => {
@@ -274,12 +319,17 @@ export function EventRegistrationsDashboard({
       isChecking={isChecking}
       onLogout={logout}
       actions={
-        <Button asChild variant="royal" size="sm" className="gap-1.5">
-          <Link href={`/admin/scanner?event=${eventId}`}>
-            <ScanLine className="w-3.5 h-3.5" />
-            Scanner les arrivées
-          </Link>
-        </Button>
+        <>
+          {registrationControl && hasEventId && (
+            <RegistrationToggle eventId={eventId} />
+          )}
+          <Button asChild variant="royal" size="sm" className="gap-1.5">
+            <Link href={`/admin/scanner?event=${eventId}`}>
+              <ScanLine className="w-3.5 h-3.5" />
+              Scanner les arrivées
+            </Link>
+          </Button>
+        </>
       }
     >
       <div className="space-y-3">
@@ -338,6 +388,21 @@ export function EventRegistrationsDashboard({
                   style={{ width: `${Math.round((present / total) * 100)}%` }}
                 />
               </div>
+            )}
+
+            {thankYouSms && (
+              <ThankYouSmsPanel
+                template={smsTemplate}
+                onTemplateChange={setSmsTemplate}
+                defaultMessage={thankYouSms.defaultMessage}
+                thankedCount={thankedCount}
+                total={total}
+                filter={thankedFilter}
+                onFilterChange={(value) => {
+                  setThankedFilter(value);
+                  setPage(1);
+                }}
+              />
             )}
 
             <div className="form-section space-y-4">
@@ -401,6 +466,7 @@ export function EventRegistrationsDashboard({
                       setFilters({});
                       setPresence("");
                       setSession("");
+                      setThankedFilter("");
                       setPage(1);
                     }}
                   >
@@ -454,6 +520,21 @@ export function EventRegistrationsDashboard({
               checkInMutation.variables === registration.id
             }
             onDelete={() => setToDelete(registration)}
+            thankYou={
+              thankYouSms ? (
+                <ThankYouSmsButton
+                  registration={registration}
+                  template={smsTemplate}
+                  pending={
+                    thankedMutation.isPending &&
+                    thankedMutation.variables?.id === registration.id
+                  }
+                  onMark={(value) =>
+                    thankedMutation.mutate({ id: registration.id, value })
+                  }
+                />
+              ) : undefined
+            }
           />
         ))}
 
@@ -550,6 +631,7 @@ function RegistrationRow({
   onCheckIn,
   checkingIn,
   onDelete,
+  thankYou,
 }: {
   registration: AdminRegistration;
   details: ReactNode;
@@ -562,6 +644,8 @@ function RegistrationRow({
   onCheckIn: () => void;
   checkingIn: boolean;
   onDelete: () => void;
+  /** Bouton « Envoyer le SMS » de remerciement. */
+  thankYou?: ReactNode;
 }) {
   const fullName = `${registration.participant?.firstName ?? ""} ${
     registration.participant?.lastName ?? ""
@@ -638,6 +722,7 @@ function RegistrationRow({
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
+            {thankYou}
             <p className="text-xs text-gray-400">
               Inscrit le {formatDate(registration.createdAt)}
             </p>

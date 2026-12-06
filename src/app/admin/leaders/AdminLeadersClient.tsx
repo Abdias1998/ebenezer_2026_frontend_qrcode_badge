@@ -5,7 +5,10 @@ import {
   EventRegistrationsDashboard,
   type ExportColumn,
 } from "@/features/admin/components/EventRegistrationsDashboard";
-import { LEADERS_EVENT_ID } from "@/features/leaders/constants";
+import {
+  LEADERS_EVENT_ID,
+  LEADERS_THANK_YOU_SMS,
+} from "@/features/leaders/constants";
 
 const STATUS_LABELS: Record<string, string> = {
   "checked-in": "Présent",
@@ -40,6 +43,8 @@ export function AdminLeadersClient() {
       audienceLabel="leaders"
       exportColumns={EXPORT_COLUMNS}
       exportFileName="conference-des-leaders"
+      registrationControl
+      thankYouSms={{ defaultMessage: LEADERS_THANK_YOU_SMS }}
       statFilters={[
         {
           title: "Titre",

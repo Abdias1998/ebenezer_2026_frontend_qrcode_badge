@@ -60,6 +60,7 @@ export const registrationService = {
         status: params.status || undefined,
         presentOn: params.presentOn || undefined,
         absentOn: params.absentOn || undefined,
+        thanked: params.thanked === undefined ? undefined : String(params.thanked),
         search: params.search || undefined,
       },
     });
@@ -102,6 +103,11 @@ export const registrationService = {
       data,
     );
     return response.data.data;
+  },
+
+  /** Marque (ou démarque) le SMS de remerciement comme envoyé. */
+  async setThanked(id: string, thanked: boolean): Promise<void> {
+    await apiClient.patch(`/registrations/${id}/thanked`, { thanked });
   },
 
   /** Supprime définitivement une inscription (et ses pointages). */

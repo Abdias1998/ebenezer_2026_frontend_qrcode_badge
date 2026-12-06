@@ -1,7 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { CalendarDays, Crown, Download, MapPin, Mic, Send } from "lucide-react";
+import { CalendarDays, Crown, Download, Lock, MapPin, Mic, Send } from "lucide-react";
+import { useRegistrationState } from "@/features/admin/components/ThankYouSms";
 import { LeadersForm } from "@/features/leaders/components/LeadersForm";
 import {
   LEADERS_CITY,
@@ -34,6 +35,8 @@ const CHIPS = [
 
 export function LeadersPageClient() {
   const eventId = LEADERS_EVENT_ID || "default";
+  const { data: registrationState } = useRegistrationState(LEADERS_EVENT_ID);
+  const isClosed = registrationState?.registrationOpen === false;
 
   return (
     <main className="min-h-screen bg-royal-50/50">
@@ -66,7 +69,9 @@ export function LeadersPageClient() {
             ))}
           </div>
           <p className="mt-5 text-sm font-bold uppercase tracking-wider text-gold-300">
-            Entrée libre et gratuite · Inscription obligatoire
+            {isClosed
+              ? "Inscriptions closes"
+              : "Entrée libre et gratuite · Inscription obligatoire"}
           </p>
         </div>
 
@@ -76,7 +81,22 @@ export function LeadersPageClient() {
       </section>
 
       <section className="max-w-3xl mx-auto px-4 pb-16 pt-16 sm:pt-20">
-        <LeadersForm eventId={eventId} />
+        {isClosed ? (
+          <div className="mx-auto max-w-xl rounded-2xl bg-white p-8 text-center ring-1 ring-gray-100 shadow-card">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-royal-50">
+              <Lock className="w-5 h-5 text-royal-600" />
+            </span>
+            <h2 className="mt-4 text-xl font-display font-bold text-gray-900">
+              Les inscriptions sont closes
+            </h2>
+            <p className="mt-2 text-sm text-gray-600">
+              Merci à tous les leaders qui ont répondu présents à la{" "}
+              {LEADERS_EVENT_NAME}. Que Dieu vous bénisse !
+            </p>
+          </div>
+        ) : (
+          <LeadersForm eventId={eventId} />
+        )}
 
         <div className="mt-10 mx-auto max-w-xl flex items-center gap-4 rounded-2xl bg-white p-4 ring-1 ring-gray-100 shadow-card">
           <Image
